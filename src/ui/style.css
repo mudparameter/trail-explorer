@@ -269,3 +269,54 @@ table.routes .name input { min-width: 160px; }
 .rideability .pts { flex: none; min-width: 2.2em; text-align: right; font-variant-numeric: tabular-nums; }
 .rideability li.minus .pts { color: #b91c1c; }
 .rideability li.plus .pts { color: #15803d; }
+
+/* The planner's two ways of making a route. */
+.plan-mode { display: flex; margin: 0 0 8px; border: 1px solid #94a3b8; border-radius: 6px; overflow: hidden; }
+.plan-mode button { flex: 1; border: none; border-radius: 0; background: #f8fafc; padding: 6px; cursor: pointer; }
+.plan-mode button.on { background: #1e3a8a; color: #fff; font-weight: 600; }
+
+/* A route drawn point by point. */
+.manual-settings { margin: 6px 0; font-size: 0.9rem; }
+.manual-settings summary { cursor: pointer; }
+.manual-settings fieldset { border: none; padding: 0; margin: 6px 0; }
+.manual-settings legend { font-weight: 600; padding: 0; }
+.manual-settings label.inline { display: block; margin: 2px 0; }
+.manual-settings label.inline .small { color: #666; }
+.manual-tools { flex-wrap: wrap; gap: 4px; margin: 6px 0; }
+.manual-totals { border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 8px; margin: 6px 0; background: #f8fafc; }
+.manual-totals h3 { font-size: 1rem; margin: 0 0 4px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.manual-totals .stats { display: grid; grid-template-columns: auto 1fr; gap: 1px 10px; margin: 0 0 6px; font-size: 0.9rem; }
+.manual-totals .stats dt { color: #555; }
+.manual-totals .stats dd { margin: 0; font-variant-numeric: tabular-nums; }
+.manual-points { list-style: none; padding: 0; margin: 6px 0; }
+.manual-points li { border-left: 3px solid #cbd5e1; padding: 2px 0 6px 8px; margin: 0 0 2px; }
+.manual-points li.moving { border-left-color: #facc15; background: #fefce8; }
+.manual-points .dot { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; color: #fff; font-size: 11px; vertical-align: middle; }
+.manual-points .order button { border: none; background: none; cursor: pointer; font-size: 15px; padding: 0 4px; }
+.manual-points .order button[aria-pressed='true'] { background: #fde68a; border-radius: 4px; }
+.manual-points .leg p { margin: 2px 0; }
+.mix { margin: 3px 0; }
+.mix-bar { display: flex; height: 6px; border-radius: 3px; overflow: hidden; background: #e5e7eb; }
+.mix-bar span { display: block; height: 100%; }
+.map-colors { margin: 8px 0; }
+.legend-inline { list-style: none; padding: 0; margin: 4px 0; display: flex; flex-wrap: wrap; gap: 2px 10px; }
+.legend-inline i, .profile-legend i { display: inline-block; width: 12px; height: 8px; margin-right: 3px; vertical-align: middle; border-radius: 2px; }
+
+/* The elevation profile for drawing routes: zoom, strips and an overview. */
+.profile.rich svg { height: auto; touch-action: none; user-select: none; }
+.profile.rich .outline { stroke: #1f2937; stroke-width: 1.2; }
+.profile.rich .mark line { stroke: #1e3a8a; stroke-dasharray: 3 3; }
+.profile.rich .mark circle { fill: #1e3a8a; }
+.profile.rich .mark text { fill: #fff; font-size: 9px; font-weight: 700; }
+.profile.rich .overview { fill: #cbd5e1; }
+.profile.rich .window { fill: rgba(30, 58, 138, 0.15); stroke: #1e3a8a; }
+.profile.rich .dot { fill: #fff; stroke: #111; stroke-width: 1.5; }
+.profile.rich .strip-label { font-size: 8px; }
+.profile.rich figcaption { min-height: 2.6em; }
+.profile-tools { gap: 4px; align-items: center; flex-wrap: wrap; }
+.profile-tools button { min-width: 28px; }
+.profile-tools input[type='range'] { flex: 1; min-width: 80px; }
+.profile-legend { display: flex; flex-wrap: wrap; gap: 2px 8px; margin-top: 2px; color: #555; }
+.profile-legend .sep { margin-left: 8px; }
+.profile-legend .sep i { margin-left: 6px; }
+.profile-legend i.hatch { background: repeating-linear-gradient(45deg, #fff7ed 0 2px, #f97316 2px 4px); }
