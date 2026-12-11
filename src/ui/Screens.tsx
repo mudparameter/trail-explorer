@@ -135,7 +135,8 @@ export function Help() {
       </p>
       <p>
         The outline of circles and rectangles is a solid black line unless you change it. Set its colour, thickness and style (solid,
-        dashed or dotted) in Customize, under Roads and trails outline.
+        dashed or dotted) in Customize, under Roads and trails outline. To find a shape in the list, click inside it on the map, away
+        from its roads: its entry scrolls into view and flashes.
       </p>
       <h2>Plan a route</h2>
       <p>

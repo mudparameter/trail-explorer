@@ -4,6 +4,23 @@ import type { AreaEdit, GroupEdit } from '../core/areas.ts';
 import { distance, KINDS, OSM_ATTRIBUTION, type Road, type RoadKind } from '../core/roads.ts';
 import { rectSize, shapesBounds, type Shape } from '../core/shapes.ts';
 import { trail } from './api.ts';
+import type { Spot } from './App.tsx';
+
+/**
+ * Scrolls a list row into view and flashes it when its area is clicked on the
+ * map. Each click flashes again; a list opened long after the click doesn't.
+ */
+export function useSpotted<T extends HTMLElement>(id: string, spot: Spot | null | undefined) {
+  const ref = useRef<T>(null);
+  const on = spot?.id === id;
+  useEffect(() => {
+    const el = ref.current;
+    if (!on || !el || Date.now() - spot!.at > 10_000) return;
+    el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    el.animate?.([{ backgroundColor: '#fde68a' }, { backgroundColor: '#fde68a', offset: 0.6 }, { backgroundColor: 'transparent' }], { duration: 1800 });
+  }, [on, spot?.n]);
+  return { ref, className: on ? 'spotted' : undefined };
+}
 
 const SHORT: Record<RoadKind, string> = { trail: 'trails', track: 'tracks', cycleway: 'cycleways', road: 'roads' };
 export const areaName = (a: AreaView | GroupView) => a.name ?? 'Unnamed area';
@@ -57,6 +74,8 @@ interface ListProps {
   /** Opens the list of roads and trails for an area or a joined group. */
   list(id: string): void;
   report: Report;
+  /** An area clicked on the map, to show here. */
+  spot?: Spot | null;
 }
 
 /** The sidebar's list of areas, with groups where their first area is. */
@@ -88,8 +107,9 @@ export function AreaList(p: ListProps) {
 type Shared = { open: string | null; setOpen(id: string | null): void; confirm: string | null; setConfirm(id: string | null): void };
 
 function AreaItem({ area: a, edit, report, open, setOpen, confirm, setConfirm, ...p }: ListProps & Shared & { area: AreaView }) {
+  const spotted = useSpotted<HTMLLIElement>(a.id, p.spot);
   return (
-    <li data-area={a.id}>
+    <li data-area={a.id} {...spotted}>
       <div className="row top">
         <label>
           <input type="checkbox" checked={a.on} onChange={(e) => edit(a.id, { on: e.target.checked })} /> {areaName(a)}
@@ -123,8 +143,9 @@ function GroupItem({ group: g, areas, editGroup, editMembers, report, open, setO
     if (name.trim() && name.trim() !== g.name) editGroup(g.id, { name: name.trim() });
     else setName(g.name);
   };
+  const spotted = useSpotted<HTMLLIElement>(g.id, p.spot);
   return (
-    <li data-group={g.id} className="group">
+    <li data-group={g.id} ref={spotted.ref} className={`group${spotted.className ? ` ${spotted.className}` : ''}`}>
       <div className="row top">
         <label>
           <input type="checkbox" checked={g.on} ref={(el) => { if (el) el.indeterminate = some; }} onChange={(e) => editMembers(g, { on: e.target.checked })} /> {g.name}

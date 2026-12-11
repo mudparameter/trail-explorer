@@ -298,6 +298,14 @@ await waitFor(() => areasFile().length === 2, 'second area saved');
 await areaRow(1).getByText(/trails/).waitFor();
 assert.equal(overpass.calls, calls, 'shared data is not downloaded again');
 
+// Clicking inside a shape, away from roads, shows it in the list: the smaller one where they overlap.
+await w.waitForTimeout(600); await idle();
+await w.mouse.click(cx + 25, cy - 25);
+await w.locator(`li[data-area="${areasFile()[1].id}"].spotted`).waitFor();
+await w.mouse.click(cx + 85, cy - 60);
+await w.locator(`li[data-area="${areasFile()[0].id}"].spotted`).waitFor();
+assert.equal(await w.locator('li.spotted').count(), 1);
+
 // Name, filter and hide.
 await areaRow(0).getByRole('button', { name: /Details of/ }).click();
 await areaRow(0).getByPlaceholder('Optional').fill('Ridge loop');

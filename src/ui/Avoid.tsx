@@ -4,7 +4,8 @@ import type { AvoidArea, AvoidEdit } from '../core/areas.ts';
 import { shapeBounds, type Shape } from '../core/shapes.ts';
 import { trail } from './api.ts';
 import { AVOID_COLOR } from './mapstyle.ts';
-import { sizeLabel } from './Roads.tsx';
+import type { Spot } from './App.tsx';
+import { sizeLabel, useSpotted } from './Roads.tsx';
 
 type Report = (r: Promise<{ ok: boolean; error?: string }>) => Promise<boolean>;
 const NAMES: Record<Shape['kind'], string> = { circle: 'circle', rect: 'rectangle' };
@@ -15,7 +16,7 @@ export const avoidName = (a: AvoidArea) => a.name ?? 'Area to avoid';
  * otherwise wind through. The same list on the main map and in the planner; ticked
  * ones are used, and the tick is saved.
  */
-export function AvoidList({ avoid, drawing, startDrawing, go, report, heading = true }: {
+export function AvoidList({ avoid, drawing, startDrawing, go, report, heading = true, spot = null }: {
   avoid: AvoidArea[];
   /** The kind of shape being drawn as an area to avoid, if one is. */
   drawing: Shape['kind'] | null;
@@ -23,6 +24,8 @@ export function AvoidList({ avoid, drawing, startDrawing, go, report, heading = 
   go?(b: Bounds): void;
   report: Report;
   heading?: boolean;
+  /** An area clicked on the map, to show here. */
+  spot?: Spot | null;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
@@ -48,7 +51,7 @@ export function AvoidList({ avoid, drawing, startDrawing, go, report, heading = 
       {avoid.length > 0 && (
         <ul className="layers areas">
           {avoid.map((a) => (
-            <li key={a.id} data-avoid={a.id}>
+            <AvoidRow key={a.id} id={a.id} spot={spot}>
               <div className="row top">
                 <label>
                   <input type="checkbox" checked={ticks[a.id] ?? a.on} onChange={(e) => edit(a.id, { on: e.target.checked })} />{' '}
@@ -68,7 +71,7 @@ export function AvoidList({ avoid, drawing, startDrawing, go, report, heading = 
                 </div>
               )}
               {open === a.id && <Details area={a} edit={edit} go={go} />}
-            </li>
+            </AvoidRow>
           ))}
         </ul>
       )}
@@ -79,6 +82,11 @@ export function AvoidList({ avoid, drawing, startDrawing, go, report, heading = 
       </div>
     </div>
   );
+}
+
+function AvoidRow({ id, spot, children }: { id: string; spot: Spot | null; children: React.ReactNode }) {
+  const spotted = useSpotted<HTMLLIElement>(id, spot);
+  return <li data-avoid={id} {...spotted}>{children}</li>;
 }
 
 function Details({ area: a, edit, go }: { area: AvoidArea; edit(id: string, e: AvoidEdit): void; go?(b: Bounds): void }) {

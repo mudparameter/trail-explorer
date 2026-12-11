@@ -22,13 +22,18 @@ export function avoidLayers(source: string): LayerSpecification[] {
     { id: `${source}-line`, type: 'line', source, layout: { 'line-join': 'round' }, paint: { 'line-color': AVOID_COLOR, 'line-width': 2, 'line-dasharray': [1.5, 1.5] } },
   ];
 }
-/** Areas to avoid as map features. */
-export function avoidFeatures(shapes: Shape[]) {
+/** Areas to avoid as map features, each with its id where it has one. */
+export function avoidFeatures(shapes: (Shape | { id: string; shape: Shape })[]) {
   return {
     type: 'FeatureCollection' as const,
-    features: shapes.map((s) => ({ type: 'Feature' as const, properties: {}, geometry: { type: 'Polygon' as const, coordinates: [shapeRing(s)] } })),
+    features: shapes.map((x) => {
+      const s = 'shape' in x ? x.shape : x;
+      return { type: 'Feature' as const, properties: { id: 'shape' in x ? x.id : '' }, geometry: { type: 'Polygon' as const, coordinates: [shapeRing(s)] } };
+    }),
   };
 }
+/** The fills a click can pick an area by: areas to avoid first, as they are drawn on top. */
+export const AREA_FILLS = ['avoid-fill', 'roads-area-fill'];
 
 /** Paint for the edge of drawn areas, as set in map.json. `ready` is a feature property: unready ones are fainter and finer. */
 export function outlinePaint(c: AreaLine, ready: unknown = true): any {
@@ -262,7 +267,7 @@ export function buildStyle({ config, maps, bundled, heatVersion, showZones, draw
   }
   const avoid = config.avoid.filter((a) => a.on);
   if (avoid.length) {
-    sources.avoid = { type: 'geojson', data: avoidFeatures(avoid.map((a) => a.shape)) };
+    sources.avoid = { type: 'geojson', data: avoidFeatures(avoid) };
     out.push(...avoidLayers('avoid'));
   }
   if (drawing) {

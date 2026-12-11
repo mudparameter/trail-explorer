@@ -4,7 +4,7 @@ import { ACTIVITIES, type Activity } from '../core/activities.ts';
 import { APP_ZONES, bandLabels, layerState, MAX_WIDTH, MIN_WIDTH, type Config } from '../core/config.ts';
 import type { Shape } from '../core/shapes.ts';
 import { MAX_RADIUS, MIN_RADIUS, type Zone } from '../core/zones.ts';
-import type { Placing, Screen } from './App.tsx';
+import type { Placing, Screen, Spot } from './App.tsx';
 import { trail } from './api.ts';
 import { AreaList, type EditArea, type EditGroup, type EditMembers } from './Roads.tsx';
 import { AvoidList } from './Avoid.tsx';
@@ -34,6 +34,8 @@ export interface Props {
   /** The kind of shape being drawn as an area to avoid, if one is. */
   drawingAvoid: Shape['kind'] | null;
   startAvoid(shape: Shape['kind']): void;
+  /** An area clicked on the map, to show in the list. */
+  spot: Spot | null;
   /** Opens the route planner. */
   openPlanner(): void;
   areas: AreaView[];
@@ -107,10 +109,10 @@ export function Parts({ p, show }: { p: Props; show: Part[] }) {
           <Fragment key={part}>
             <AreaList
               areas={p.areas} groups={p.groups} edit={p.editArea} editGroup={p.editGroup} editMembers={p.editMembers}
-              drawing={p.drawing} drawShape={p.drawShape} drawGroup={p.drawGroup} startDrawing={p.startDrawing} report={report} list={p.listArea}
+              drawing={p.drawing} drawShape={p.drawShape} drawGroup={p.drawGroup} startDrawing={p.startDrawing} report={report} list={p.listArea} spot={p.spot}
               go={(b) => { p.setScreen('map'); p.go(b); }}
             />
-            <AvoidList avoid={p.config.avoid} drawing={p.drawingAvoid} startDrawing={p.startAvoid} report={report} go={(b) => { p.setScreen('map'); p.go(b); }} />
+            <AvoidList spot={p.spot} avoid={p.config.avoid} drawing={p.drawingAvoid} startDrawing={p.startAvoid} report={report} go={(b) => { p.setScreen('map'); p.go(b); }} />
             <div className="planner-cta">
               <button className="primary" disabled={!ready} onClick={p.openPlanner}>Route planner →</button>
               <p className="small">{ready ? 'Plan routes in these areas that take in trails you haven\'t ridden.' : 'Draw an area first, then plan routes in it.'}</p>
