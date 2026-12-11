@@ -12,6 +12,28 @@ export const ZONE_COLOR = '#d0021b';
 /** The shape being drawn. MapView changes its data as the mouse moves. */
 export const DRAW = 'draw';
 export const ROAD_LINES = 'roads-line';
+/** Areas the route planner avoids: red, with a dashed edge. */
+export const AVOID_COLOR = '#c2410c';
+
+/** Layers for areas to avoid, from a source of their shapes. */
+export function avoidLayers(source: string): LayerSpecification[] {
+  return [
+    { id: `${source}-fill`, type: 'fill', source, paint: { 'fill-color': AVOID_COLOR, 'fill-opacity': 0.14 } },
+    { id: `${source}-line`, type: 'line', source, layout: { 'line-join': 'round' }, paint: { 'line-color': AVOID_COLOR, 'line-width': 2, 'line-dasharray': [1.5, 1.5] } },
+  ];
+}
+/** Areas to avoid as map features, each with its id where it has one. */
+export function avoidFeatures(shapes: (Shape | { id: string; shape: Shape })[]) {
+  return {
+    type: 'FeatureCollection' as const,
+    features: shapes.map((x) => {
+      const s = 'shape' in x ? x.shape : x;
+      return { type: 'Feature' as const, properties: { id: 'shape' in x ? x.id : '' }, geometry: { type: 'Polygon' as const, coordinates: [shapeRing(s)] } };
+    }),
+  };
+}
+/** The fills a click can pick an area by: areas to avoid first, as they are drawn on top. */
+export const AREA_FILLS = ['avoid-fill', 'roads-area-fill'];
 
 /** Paint for the edge of drawn areas, as set in map.json. `ready` is a feature property: unready ones are fainter and finer. */
 export function outlinePaint(c: AreaLine, ready: unknown = true): any {
@@ -37,6 +59,19 @@ export function areaFeatures(areas: { id: string; shapes: Shape[]; ready?: boole
       features: areas.map((a) => ({ type: 'Feature' as const, properties: { id: a.id, ready: a.ready ?? true }, geometry: { type: 'MultiLineString' as const, coordinates: unionEdge(a.shapes) } })),
     },
   };
+}
+
+/** The shape being drawn: like an area's edge, or like an area to avoid when `line` is null. */
+export function drawLayers(line: AreaLine | null): LayerSpecification[] {
+  return line
+    ? [
+        { id: 'draw-fill', type: 'fill', source: DRAW, paint: { 'fill-color': line.color, 'fill-opacity': 0.1 } },
+        { id: 'draw-line', type: 'line', source: DRAW, layout: outlineLayout(line), paint: outlinePaint(line) },
+      ]
+    : [
+        { id: 'draw-fill', type: 'fill', source: DRAW, paint: { 'fill-color': AVOID_COLOR, 'fill-opacity': 0.14 } },
+        { id: 'draw-line', type: 'line', source: DRAW, paint: { 'line-color': AVOID_COLOR, 'line-width': 2, 'line-dasharray': [1.5, 1.5] } },
+      ];
 }
 
 /** Separates an area's id from a road's key in map features. */
@@ -103,8 +138,8 @@ export interface StyleInput {
   heatVersion: number;
   /** Draw the excluded zones on top. Only for the desktop app: on a website they would show where you live. */
   showZones: boolean;
-  /** Clicks are drawing an area. */
-  drawing?: boolean;
+  /** Clicks are drawing an area, or an area to avoid. */
+  drawing?: boolean | 'avoid';
   areas?: StyleArea[];
   /** The selected road, as area id + KEY_SEP + road key. */
   selected?: string | null;
@@ -230,12 +265,14 @@ export function buildStyle({ config, maps, bundled, heatVersion, showZones, draw
       );
     }
   }
+  const avoid = config.avoid.filter((a) => a.on);
+  if (avoid.length) {
+    sources.avoid = { type: 'geojson', data: avoidFeatures(avoid) };
+    out.push(...avoidLayers('avoid'));
+  }
   if (drawing) {
     sources[DRAW] = { type: 'geojson', data: { type: 'FeatureCollection', features: [] } };
-    out.push(
-      { id: 'draw-fill', type: 'fill', source: DRAW, paint: { 'fill-color': line.color, 'fill-opacity': 0.1 } },
-      { id: 'draw-line', type: 'line', source: DRAW, layout: outlineLayout(line), paint: outlinePaint(line) },
-    );
+    out.push(...drawLayers(drawing === 'avoid' ? null : line));
   }
   return {
     version: 8,

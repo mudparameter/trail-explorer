@@ -2,9 +2,11 @@
 // wished-for distance, mixing trails you have ridden with ones you haven't.
 // Everything here is deterministic: the same network and request always give
 // the same routes. No Electron or DOM code here.
+import { CAUTION_DEFAULT, CAUTIONS, doubt, leeway, type Caution, type Doubt } from './caution.ts';
 import { findDescents, type Descent, type DescentWish, type Use } from './descent.ts';
-import type { Edge, Network } from './network.ts';
+import { walk, type Edge, type Network } from './network.ts';
 import type { RoadKind } from './roads.ts';
+import { insideAny, shapeBounds, type Shape } from './shapes.ts';
 import { metres, M_PER_DEG } from './track.ts';
 
 export type NewTrail = 'little' | 'some' | 'lots';
@@ -45,7 +47,17 @@ export interface PlanRequest {
    * chosen areas have none that long. Needs heights on the network (addHeights).
    */
   descent?: DescentWish | null;
+  /**
+   * How careful to be about which way rough paths are ridden: against the way you
+   * usually ride them, or up steep climbs you haven't ridden. Left out: Balanced.
+   */
+  caution?: Caution;
+  /** Areas to keep routes out of: their paths are used only when there is no other way. */
+  avoid?: Shape[];
 }
+
+/** Paths inside areas to avoid cost this much more, so routes use them only when there is no other way, such as from a start inside one. */
+export const AVOID_COST = 25;
 
 /** Favourite trails cost this much less per metre, so routes go out of their way for them. */
 const FAVORITE_COST = 0.35;
@@ -98,6 +110,9 @@ export interface MagicRequest {
   favorites?: boolean;
   /** A long descent the routes must include, as with planning by hand. */
   descent?: DescentWish | null;
+  /** As with planning by hand. */
+  caution?: Caution;
+  avoid?: Shape[];
 }
 
 /**
@@ -151,6 +166,47 @@ export interface Planned {
   heading: string;
   /** The long descent asked for: where it is in `line` (first and last point), how long and how far down. */
   descent?: { from: number; to: number; length: number; drop: number };
+  /** Metres on rough paths ridden against the way you usually ride them. */
+  against: number;
+  /** Metres on rough paths climbing steeper than the caution allows, that you haven't ridden up. */
+  unproven: number;
+  /** Metres inside areas to avoid. */
+  avoided: number;
+  /** Metres on rough paths (not roads, cycleways or paved), and of those, ridden before going the same way. Counted once each. */
+  rough?: number;
+  roughKnown?: number;
+}
+
+/** The share of each edge inside areas to avoid, worked out once per network and set of areas. */
+const AVOID_CACHE = new WeakMap<Network, Map<string, Float32Array>>();
+function avoidShares(net: Network, avoid: Shape[]): Float32Array {
+  const key = JSON.stringify(avoid);
+  let byNet = AVOID_CACHE.get(net);
+  if (!byNet) AVOID_CACHE.set(net, (byNet = new Map()));
+  let out = byNet.get(key);
+  if (out) return out;
+  out = new Float32Array(net.edges.length);
+  const boxes = avoid.map(shapeBounds);
+  for (const [i, e] of net.edges.entries()) {
+    let w = Infinity, so = Infinity, ea = -Infinity, no = -Infinity;
+    for (let k = 0; k < e.coords.length; k += 2) {
+      w = Math.min(w, e.coords[k]!); ea = Math.max(ea, e.coords[k]!);
+      so = Math.min(so, e.coords[k + 1]!); no = Math.max(no, e.coords[k + 1]!);
+    }
+    const near = avoid.filter((_, j) => boxes[j]![0] <= ea && boxes[j]![2] >= w && boxes[j]![1] <= no && boxes[j]![3] >= so);
+    if (!near.length) continue;
+    const pts: [number, number][] = [];
+    for (let k = 0; k < e.coords.length; k += 2) pts.push([e.coords[k]!, e.coords[k + 1]!]);
+    let n = 0, hit = 0;
+    walk(pts, Math.max(5, e.len / 100), (lon, lat) => {
+      n++;
+      if (insideAny(near, lon, lat)) hit++;
+    });
+    out[i] = n ? hit / n : insideAny(near, pts[0]![0], pts[0]![1]) ? 1 : 0;
+  }
+  byNet.set(key, out);
+  if (byNet.size > 10) byNet.delete(byNet.keys().next().value!);
+  return out;
 }
 
 // --- graph search -------------------------------------------------------------------
@@ -215,11 +271,20 @@ export class Planner {
   /** Favourite edges, when asked for. */
   private favs: Set<number>;
   private favLength = 0;
+  /** Why each edge direction is doubtful, if it is: [a→b, b→a] per edge. */
+  private doubts: (Doubt | null)[];
+  /** Share of each edge inside areas to avoid. */
+  private avoided: Float32Array;
+  /** Reachable nodes a waypoint may be at: not deep inside an area to avoid. */
+  private open: Set<number> = new Set();
 
   constructor(net: Network, req: PlanRequest) {
     this.net = net;
     this.req = req;
     const { discount } = NEW[req.newTrail];
+    const caution = CAUTIONS[req.caution ?? CAUTION_DEFAULT];
+    this.doubts = net.edges.flatMap((e) => [doubt(e, 0, caution), doubt(e, 1, caution)]);
+    this.avoided = req.avoid?.length ? avoidShares(net, req.avoid) : new Float32Array(net.edges.length);
     this.favs = req.favorites ? favoriteEdges(net) : new Set();
     this.favLength = [...this.favs].reduce((n, i) => n + net.edges[i]!.len, 0);
     this.adj = net.nodes.map(() => []);
@@ -236,8 +301,11 @@ export class Planner {
       // other, so the descent going back is the climb. Unknown elevation (NaN) never rules a path out.
       const maxDown = req.maxDown ?? null, maxUp = req.maxUp ?? null;
       const steep = (way: 0 | 1) => !!e.down && ((maxDown !== null && e.down[way] > maxDown) || (maxUp !== null && e.down[1 - way]! > maxUp));
-      this.cost[i * 2] = e.oneway === -1 || steep(0) ? Infinity : c;
-      this.cost[i * 2 + 1] = e.oneway === 1 || steep(1) ? Infinity : c;
+      // The wrong way on a rough path, and areas to avoid, cost more. Never less, so the A* estimate still holds.
+      const away = 1 + (AVOID_COST - 1) * this.avoided[i]!;
+      const way = (w: 0 | 1) => c * away * (this.doubts[i * 2 + w] ? caution.cost : 1);
+      this.cost[i * 2] = e.oneway === -1 || steep(0) ? Infinity : way(0);
+      this.cost[i * 2 + 1] = e.oneway === 1 || steep(1) ? Infinity : way(1);
       if (ok) cheapest = Math.min(cheapest, c / e.len);
       this.adj[e.a]!.push(i * 2);
       this.adj[e.b]!.push(i * 2 + 1);
@@ -261,7 +329,10 @@ export class Planner {
       }
     }
     for (const n of this.reach) {
-      if (this.adj[n]!.some((ed) => Number.isFinite(this.cost[ed]!) && net.edges[ed >> 1]!.ridden < 0.5)) this.fresh.add(n);
+      // A waypoint inside an area to avoid would pull routes in: only where some usable path is mostly outside.
+      if (!this.adj[n]!.some((ed) => Number.isFinite(this.cost[ed]!) && this.avoided[ed >> 1]! < 0.5)) continue;
+      this.open.add(n);
+      if (this.adj[n]!.some((ed) => Number.isFinite(this.cost[ed]!) && net.edges[ed >> 1]!.ridden < 0.5 && this.avoided[ed >> 1]! < 0.5)) this.fresh.add(n);
     }
   }
 
@@ -343,7 +414,7 @@ export class Planner {
    * trail wished for, the nearest one on a trail you haven't ridden, if there is one close.
    */
   private waypoint(p: [number, number], within: number): number {
-    const any = this.nearest(p, this.reach);
+    const any = this.nearest(p, this.open.size ? this.open : this.reach);
     if (this.req.newTrail !== 'lots') return any;
     const f = this.nearest(p, this.fresh);
     if (f < 0) return any;
@@ -357,7 +428,7 @@ export class Planner {
     const at: [number, number] = [0, 0];
     const count = new Map<number, number>();
     const kinds: Partial<Record<RoadKind, number>> = {};
-    let distance = 0, fresh = 0, repeated = 0, favorite = 0, level: number | null = null, restricted = false;
+    let distance = 0, fresh = 0, repeated = 0, favorite = 0, level: number | null = null, restricted = false, against = 0, unproven = 0, avoided = 0, rough = 0, roughKnown = 0;
     for (const [i, { edge, back }] of steps.entries()) {
       if (span && i === span.from) at[0] = Math.max(0, line.length - 1);
       const e = edges[edge]!;
@@ -376,12 +447,21 @@ export class Planner {
       kinds[e.kind] = (kinds[e.kind] ?? 0) + e.len;
       if (e.level !== null) level = Math.max(level ?? 0, e.level);
       if (e.restricted) restricted = true;
+      const why = this.doubts[edge * 2 + (back ? 1 : 0)];
+      if (why === 'against') against += e.len;
+      else if (why === 'unproven') unproven += e.len;
+      avoided += e.len * this.avoided[edge]!;
+      if (!seen && leeway(e) !== null) {
+        rough += e.len;
+        // Ridden before, that way where it is known which way.
+        if (e.ridden >= 0.5 && (!e.dirs || e.dirs[back ? 1 : 0] >= 1)) roughKnown += e.len;
+      }
       if (span && i === span.to - 1) at[1] = line.length - 1;
     }
     const s = nodes[this.startNode]!;
     const mid = line[Math.floor(line.length / 2)] ?? [s.lon, s.lat];
     return {
-      steps, line, distance, fresh, repeated, favorite, kinds, level, restricted, heading: compass(s.lon, s.lat, mid[0], mid[1]),
+      steps, line, distance, fresh, repeated, favorite, kinds, level, restricted, heading: compass(s.lon, s.lat, mid[0], mid[1]), against, unproven, avoided, rough, roughKnown,
       ...(span ? { descent: { from: at[0], to: at[1], length: span.descent.length, drop: span.descent.drop } } : {}),
     };
   }
@@ -429,14 +509,15 @@ export class Planner {
       }
     }
     // Shapes through favourite trails, so routes reach them even when the usual shapes don't pass by.
-    for (const [a, b] of this.favoriteRuns(distance)) {
+    for (const { a, b, free } of this.favoriteRuns(distance)) {
       if (!finish) {
         // Out to the stretch, along it, and round by a third place sized to the distance.
         const far = Math.atan2((b[0] - start[0]) * Math.cos((start[1] * Math.PI) / 180), b[1] - start[1]);
         // The third place goes several ways round, so a route can take in the stretch and other ground too.
+        // A stretch with a way to ride it (a downhill trail, say) is always ridden that way.
         for (const k of [0.9, 1.8, Math.PI]) {
           shapes.push((r) => [a, b, offset(start, far + k + turn, r)]);
-          shapes.push((r) => [offset(start, far - k + turn, r), b, a]);
+          shapes.push((r) => (free ? [offset(start, far - k + turn, r), b, a] : [offset(start, far - k + turn, r), a, b]));
         }
         shapes.push(() => [a, b]);
       } else shapes.push(() => [a, b]);
@@ -465,6 +546,8 @@ export class Planner {
     if (req.maxLevel != null && e.level !== null && e.level > req.maxLevel) return 'no';
     const way = d & 1;
     if (e.down && ((req.maxDown != null && e.down[way]! > req.maxDown) || (req.maxUp != null && e.down[1 - way]! > req.maxUp))) return 'no';
+    // Not the wrong way on a rough path, or through an area to avoid.
+    if (this.doubts[d] || this.avoided[d >> 1]! >= 0.5) return 'no';
     if (req.kinds.includes(e.kind)) return 'ok';
     return e.kind === 'road' ? 'connector' : 'no';
   }
@@ -472,7 +555,7 @@ export class Planner {
   /** Descents for this request, worked out once per network and rules. */
   private descents(wish: DescentWish): { found: Descent[]; longest: number } {
     const r = this.req;
-    const key = JSON.stringify([wish, [...r.kinds].sort(), r.allowRestricted, r.maxDown ?? null, r.maxUp ?? null, r.maxLevel ?? null]);
+    const key = JSON.stringify([wish, [...r.kinds].sort(), r.allowRestricted, r.maxDown ?? null, r.maxUp ?? null, r.maxLevel ?? null, r.caution ?? CAUTION_DEFAULT, r.avoid ?? []]);
     let byNet = DESCENT_CACHE.get(this.net);
     if (!byNet) DESCENT_CACHE.set(this.net, (byNet = new Map()));
     let out = byNet.get(key);
@@ -555,8 +638,10 @@ export class Planner {
    * Stretches of favourite trail to ride along, as the places at each end: the
    * favourite edges joined into runs, each cut to at most a third of the
    * distance, nearest the start first. Routing through both ends rides the stretch.
+   * Where one way along it is doubtful (against how you ride it, or an unproven
+   * steep climb), `a` to `b` is the better way and `free` is false.
    */
-  private favoriteRuns(distance: number): [[number, number], [number, number]][] {
+  private favoriteRuns(distance: number): { a: [number, number]; b: [number, number]; free: boolean }[] {
     if (!this.favs.size) return [];
     const { edges, nodes } = this.net;
     const s = nodes[this.startNode]!;
@@ -591,7 +676,20 @@ export class Planner {
       runs.push({ nodes: line, len });
     }
     const near = (n: number) => metres(s.lon, s.lat, nodes[n]!.lon, nodes[n]!.lat);
-    const out: [[number, number], [number, number]][] = [];
+    const out: { a: [number, number]; b: [number, number]; free: boolean }[] = [];
+    /** Metres of doubtful riding along nodes in order. */
+    const doubtful = (ns: number[]) => {
+      let m = 0;
+      for (let k = 1; k < ns.length; k++) {
+        const i = (at.get(ns[k - 1]!) ?? []).find((x) => {
+          const e = edges[x]!;
+          return (e.a === ns[k - 1] && e.b === ns[k]) || (e.b === ns[k - 1] && e.a === ns[k]);
+        });
+        if (i === undefined) continue;
+        if (this.doubts[i * 2 + (edges[i]!.a === ns[k - 1] ? 0 : 1)]) m += edges[i]!.len;
+      }
+      return m;
+    };
     for (const r of runs.sort((a, b) => b.len - a.len)) {
       if (r.len < 100) continue;
       // Join it where it is nearest the start, ride the way with more of it, and stop at a third of the distance.
@@ -604,8 +702,10 @@ export class Planner {
         done += metres(nodes[ns[k - 1]!]!.lon, nodes[ns[k - 1]!]!.lat, nodes[ns[k]!]!.lon, nodes[ns[k]!]!.lat);
         if (done >= distance / 3) break;
       }
-      const a = nodes[ns[0]!]!, b = nodes[ns[k]!]!;
-      out.push([[a.lon, a.lat], [b.lon, b.lat]]);
+      const along = ns.slice(0, k + 1);
+      const fwd = doubtful(along), back = doubtful([...along].reverse());
+      const [a, b] = back < fwd ? [nodes[ns[k]!]!, nodes[ns[0]!]!] : [nodes[ns[0]!]!, nodes[ns[k]!]!];
+      out.push({ a: [a.lon, a.lat], b: [b.lon, b.lat], free: fwd === back });
       if (out.length >= 3) break;
     }
     return out;
@@ -621,6 +721,8 @@ export class Planner {
       // Some new trail each ride, not all of it: the area fills in over several.
       s += 4 * (share < lo ? lo - share : share > hi ? share - hi : 0) + 1.5 * Math.abs(share - target);
       s += 2 * (p.repeated / p.distance);
+      // The wrong way on rough paths, and areas to avoid, only where nothing better can be found.
+      s += 6 * ((p.against + p.unproven) / p.distance) + 6 * (p.avoided / p.distance);
       // Asked for favourites: aim for about a quarter of the route on them (or all there are).
       if (this.favs.size) {
         const want = Math.min(p.distance / 4, this.favLength);

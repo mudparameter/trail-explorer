@@ -3,7 +3,7 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { useEffect, useRef } from 'react';
 import type { Bounds, View } from '../core/api.ts';
 import { drawnShape, shapeRing, type Shape } from '../core/shapes.ts';
-import { DRAW, ROAD_LINES } from './mapstyle.ts';
+import { AREA_FILLS, DRAW, ROAD_LINES } from './mapstyle.ts';
 
 setWorkerUrl(new URL(workerUrl, location.href).href);
 
@@ -26,6 +26,8 @@ interface Props {
   onDrawShape(s: Shape | null): void;
   /** A found road was clicked, or the map away from them. */
   onPickRoad(key: string | null): void;
+  /** Clicked inside areas (or joined groups) and areas to avoid, away from any road: their ids. */
+  onPickArea?(ids: { avoid: string[]; areas: string[] }): void;
   goTo: { bounds: Bounds | View; n: number } | null;
   /** Called once the jump is made, so it is not repeated. */
   onWent(): void;
@@ -88,10 +90,17 @@ export function MapView(props: Props) {
           start.current = null;
           cb.current.onDrawn(s);
         }
-      } else if (m.getLayer(ROAD_LINES)) {
+      } else {
         const p = e.point;
-        const hit = m.queryRenderedFeatures([[p.x - 4, p.y - 4], [p.x + 4, p.y + 4]], { layers: [ROAD_LINES] })[0];
-        cb.current.onPickRoad(hit ? String(hit.properties.key) : null);
+        const hit = m.getLayer(ROAD_LINES) ? m.queryRenderedFeatures([[p.x - 4, p.y - 4], [p.x + 4, p.y + 4]], { layers: [ROAD_LINES] })[0] : undefined;
+        if (m.getLayer(ROAD_LINES)) cb.current.onPickRoad(hit ? String(hit.properties.key) : null);
+        if (hit) return;
+        // Away from roads: the areas clicked in, if any.
+        const layers = AREA_FILLS.filter((l) => m.getLayer(l));
+        const inside = layers.length ? m.queryRenderedFeatures(p, { layers }) : [];
+        const ids = (layer: string) => [...new Set(inside.filter((f) => f.layer.id === layer && f.properties.id).map((f) => String(f.properties.id)))];
+        const found = { avoid: ids('avoid-fill'), areas: ids('roads-area-fill') };
+        if (found.avoid.length || found.areas.length) cb.current.onPickArea?.(found);
       }
     });
     m.on('mousemove', (e) => {

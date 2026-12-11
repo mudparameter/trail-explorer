@@ -135,7 +135,8 @@ export function Help() {
       </p>
       <p>
         The outline of circles and rectangles is a solid black line unless you change it. Set its colour, thickness and style (solid,
-        dashed or dotted) in Customize, under Roads and trails outline.
+        dashed or dotted) in Customize, under Roads and trails outline. To find a shape in the list, click inside it on the map, away
+        from its roads: its entry scrolls into view and flashes.
       </p>
       <h2>Plan a route</h2>
       <p>
@@ -160,6 +161,13 @@ export function Help() {
         and roads may join trails for up to 500 m at a time even when roads are off. Your steepest descent and difficulty limits
         apply to it too, in normal and magic mode. If the chosen areas have no descent that long, you are told the longest there is.
         The descent is shown on each route, with its length and drop. Routes may come out longer than the distance to fit it in.
+      </p>
+      <p>
+        Care on steep and rough trails, in step 3, is a slider from Off to Strict. On trails and tracks (not roads, cycleways or paved
+        paths) it steers routes away from riding against the way you usually ride a trail, such as up one you nearly always ride down,
+        and from steep climbs you have never ridden up. Only your bike rides count. Every route has a rideability score out of 100:
+        click it to see why. Areas to avoid, drawn with Avoid a circle or Avoid a rectangle on the map or in the planner, keep routes
+        out of places such as housing estates; their paths are used only when there is no other way.
       </p>
       <p>
         Routes are worked out on your computer from the downloaded OpenStreetMap paths, the same way every time. They stay inside the

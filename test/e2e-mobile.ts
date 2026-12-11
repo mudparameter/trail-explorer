@@ -81,6 +81,13 @@ try {
   await shot('5-roads');
   await w.getByRole('button', { name: 'Close the list' }).click();
 
+  // Tapping inside the area, between paths, names it over the map; Show in list opens the Areas sheet with it flashed.
+  await w.waitForTimeout(500);
+  await tapAt('__map', Q(75, 75));
+  await w.locator('.notice').getByRole('button', { name: 'Show in list' }).click();
+  await w.locator('.sheet .areas > li.spotted').waitFor();
+  await w.getByRole('button', { name: 'Done' }).click();
+
   // The route planner: tapping the map folds the steps away; placing the start brings them back.
   await tab('Areas');
   await w.getByRole('button', { name: 'Route planner →' }).click();

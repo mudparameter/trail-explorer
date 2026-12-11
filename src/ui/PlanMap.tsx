@@ -1,6 +1,8 @@
 import { AttributionControl, Map as GLMap, NavigationControl, ScaleControl, type GeoJSONSource, type StyleSpecification } from 'maplibre-gl';
 import { useEffect, useRef } from 'react';
 import type { Bounds } from '../core/api.ts';
+import { drawnShape, shapeRing, type Shape } from '../core/shapes.ts';
+import { DRAW } from './mapstyle.ts';
 import { HOVER } from './planstyle.ts';
 
 interface Props {
@@ -14,14 +16,21 @@ interface Props {
   onPickRoute?(id: string): void;
   /** A point to mark, such as where the mouse is on the elevation profile. */
   hover: [number, number] | null;
+  /** Clicks draw an area to avoid of this kind: a circle's centre then its edge, or a rectangle's two corners. */
+  drawing?: Shape['kind'] | null;
+  onDrawn?(s: Shape): void;
+  /** The shape so far while drawing, or null before the first click. */
+  onDrawShape?(s: Shape | null): void;
 }
 
 /** The map of the route planner and of a saved route. */
-export function PlanMap({ style, bounds, clicking, onClick, onPickRoute, hover }: Props) {
+export function PlanMap({ style, bounds, clicking, onClick, onPickRoute, hover, drawing = null, onDrawn, onDrawShape }: Props) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<GLMap | null>(null);
-  const cb = useRef({ clicking, onClick, onPickRoute });
-  cb.current = { clicking, onClick, onPickRoute };
+  const cb = useRef({ clicking, onClick, onPickRoute, drawing, onDrawn, onDrawShape });
+  cb.current = { clicking, onClick, onPickRoute, drawing, onDrawn, onDrawShape };
+  /** The first click of the shape being drawn. */
+  const first0 = useRef<[number, number] | null>(null);
 
   useEffect(() => {
     const m = new GLMap({ container: el.current!, style, attributionControl: false, dragRotate: false, pitchWithRotate: false, center: [0, 25], zoom: 1.4 });
@@ -30,7 +39,31 @@ export function PlanMap({ style, bounds, clicking, onClick, onPickRoute, hover }
     m.addControl(new ScaleControl({ unit: 'metric' }), 'bottom-left');
     m.addControl(new ScaleControl({ unit: 'imperial' }), 'bottom-left');
     m.addControl(new AttributionControl({ compact: false, customAttribution: 'Elevation: Mapzen Terrain Tiles' }), 'bottom-right');
+    const shapeTo = (at: [number, number]) => drawnShape(cb.current.drawing!, first0.current!, at);
+    const sketch = (sh: Shape) => (m.getSource(DRAW) as GeoJSONSource | undefined)?.setData({
+      type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [shapeRing(sh.kind === 'circle' ? { ...sh, radius: Math.max(sh.radius, 1) } : sh)] },
+    });
+    m.on('mousemove', (e) => {
+      if (!cb.current.drawing || !first0.current) return;
+      const sh = shapeTo(e.lngLat.toArray() as [number, number]);
+      sketch(sh);
+      cb.current.onDrawShape?.(sh);
+    });
     m.on('click', (e) => {
+      if (cb.current.drawing) {
+        const at = e.lngLat.toArray() as [number, number];
+        if (!first0.current) {
+          first0.current = at;
+          // About 8 pixels across, so a tap shows where it went.
+          sketch({ kind: 'circle', center: at, radius: (8 * 40_075_016 * Math.cos((at[1] * Math.PI) / 180)) / (512 * 2 ** m.getZoom()) });
+          cb.current.onDrawShape?.(shapeTo(at));
+        } else {
+          const sh = shapeTo(at);
+          first0.current = null;
+          cb.current.onDrawn?.(sh);
+        }
+        return;
+      }
       if (cb.current.clicking) {
         cb.current.onClick(e.lngLat.toArray() as [number, number]);
         return;
@@ -62,8 +95,13 @@ export function PlanMap({ style, bounds, clicking, onClick, onPickRoute, hover }
   }, [bounds]);
   useEffect(() => {
     const m = map.current;
-    if (m) m.getCanvas().style.cursor = clicking ? 'crosshair' : '';
-  }, [clicking]);
+    if (!m) return;
+    m.getCanvas().style.cursor = clicking || drawing ? 'crosshair' : '';
+    // Two clicks to draw would otherwise zoom in.
+    if (drawing) m.doubleClickZoom.disable();
+    else m.doubleClickZoom.enable();
+    if (!drawing) first0.current = null;
+  }, [clicking, drawing]);
   useEffect(() => {
     const m = map.current;
     const set = () => (m?.getSource(HOVER) as GeoJSONSource | undefined)?.setData({

@@ -3,7 +3,7 @@ import type { AreasState, AreaView, Backup, Bounds, ConfigState, GroupView, Laye
 import { layerState, type Config, type LayerDef } from '../core/config.ts';
 import type { AreaEdit, GroupEdit } from '../core/areas.ts';
 import { KINDS, type Road, type RoadKind } from '../core/roads.ts';
-import { MIN_AREA, MIN_SIDE, shapeProblem, type Shape } from '../core/shapes.ts';
+import { MIN_AREA, MIN_SIDE, shapeBounds, shapeProblem, shapesBounds, type Shape } from '../core/shapes.ts';
 import { asset, trail } from './api.ts';
 import { Customize } from './Customize.tsx';
 import { buildStyle, KEY_SEP, type Bundled, type StyleArea } from './mapstyle.ts';
@@ -14,6 +14,15 @@ import { Help, KeyForm, Settings } from './Screens.tsx';
 import { RoadsPanel, sizeLabel } from './Roads.tsx';
 import { NarrowContext, useMeasureNarrow, useTouch } from './narrow.ts';
 import { Parts, Sidebar, type Props as SidebarProps } from './Sidebar.tsx';
+
+/** An area clicked on the map, to show in the sidebar. */
+export interface Spot {
+  id: string;
+  name: string;
+  n: number;
+  /** When it was clicked: a list opened much later doesn't flash it. */
+  at: number;
+}
 
 /** What fills the window. layers, areas and more are the phone layout's sheets; the desktop shows them in the sidebar. */
 export type Screen = 'map' | 'routes' | 'customize' | 'settings' | 'help' | 'layers' | 'areas' | 'more';
@@ -100,6 +109,8 @@ export function App() {
   /** The shape so far, once the first click is made. */
   const [sketch, setDrawn] = useState<Shape | null>(null);
   const [drawGroup, setDrawGroup] = useState<string | null>(null);
+  /** The shape being drawn is an area to avoid. */
+  const [drawAvoid, setDrawAvoid] = useState(false);
   const [got, setGot] = useState<AreasState>({ areas: [], groups: [] });
   const [pendingNo, setPendingNo] = useState(0);
   const [roads, setRoads] = useState<Record<string, { version: number; roads: Road[] }>>({});
@@ -107,6 +118,10 @@ export function App() {
   const [listed, setListed] = useState<string | null>(null);
   /** The selected road, as area id + KEY_SEP + road key. */
   const [selected, setSelected] = useState<string | null>(null);
+  /** An area clicked on the map, to show in the sidebar. `n` counts clicks, so clicking it again flashes it again. */
+  const [spot, setSpot] = useState<Spot | null>(null);
+  /** On a phone, the click whose notice was closed. */
+  const [spotClosed, setSpotClosed] = useState(0);
   const asked = useRef(new Map<string, number>());
   /** Area and group edits still being saved. Kept over updates from the app until they are. */
   const pending = useRef(new Map<number, Pending>());
@@ -197,12 +212,13 @@ export function App() {
   };
 
   /** Starts drawing a circle or a rectangle, for a group or on its own. */
-  const startDrawing = (shape: Shape['kind'], group: string | null = null) => {
+  const startDrawing = (shape: Shape['kind'], group: string | null = null, avoid = false) => {
     setScreen('map');
     setPlacing(null);
     setDrawn(null);
     setDrawShape(shape);
-    setDrawGroup(group);
+    setDrawGroup(avoid ? null : group);
+    setDrawAvoid(avoid);
     setDrawing(true);
   };
   const drawn = async (shape: Shape) => {
@@ -215,6 +231,11 @@ export function App() {
     }
     setNotice(null);
     setDrawing(false);
+    if (drawAvoid) {
+      const r = await trail.addAvoid({ shape });
+      if (!r.ok) setNotice(r.error);
+      return;
+    }
     const group = groups.find((g) => g.id === drawGroup) ?? null;
     const r = await trail.addArea({ shape, group: group?.id ?? null });
     if (!r.ok) setNotice(r.error);
@@ -302,11 +323,31 @@ export function App() {
     return out;
   }, [areas, groups, roads]);
   const style = useMemo(
-    () => (bundled && cfg && shown ? buildStyle({ config: shown, maps: cfg.maps, bundled, heatVersion: hv, showZones: showZones && rides, drawing, areas: styleAreas, selected, rides }) : null),
-    [shown, cfg, bundled, hv, showZones, drawing, styleAreas, selected, rides],
+    () => (bundled && cfg && shown ? buildStyle({ config: shown, maps: cfg.maps, bundled, heatVersion: hv, showZones: showZones && rides, drawing: drawing && drawAvoid ? 'avoid' : drawing, areas: styleAreas, selected, rides }) : null),
+    [shown, cfg, bundled, hv, showZones, drawing, drawAvoid, styleAreas, selected, rides],
   );
   const listedGroup = groups.find((g) => g.id === listed && g.joined) ?? null;
   const listedArea: AreaView | GroupView | null = listedGroup ?? areas.find((a) => a.id === listed) ?? null;
+  /** A click inside areas on the map: the area to avoid, or else the smallest area, is shown in the sidebar. */
+  const pickArea = ({ avoid, areas: inAreas }: { avoid: string[]; areas: string[] }) => {
+    const size = (b: [number, number, number, number]) => (b[2] - b[0]) * (b[3] - b[1]);
+    const avoiding = shown?.avoid.filter((a) => avoid.includes(a.id)) ?? [];
+    let best: { id: string; name: string; s: number } | null = null;
+    for (const a of avoiding) {
+      const s = size(shapeBounds(a.shape));
+      if (!best || s < best.s) best = { id: a.id, name: a.name ?? 'Area to avoid', s };
+    }
+    if (!best) {
+      for (const id of inAreas) {
+        const g = groups.find((x) => x.id === id);
+        const shapes = g ? areas.filter((a) => a.group === g.id && a.on).map((a) => a.shape) : areas.filter((a) => a.id === id).map((a) => a.shape);
+        if (!shapes.length) continue;
+        const s = size(shapesBounds(shapes));
+        if (!best || s < best.s) best = { id, name: g?.name ?? areas.find((a) => a.id === id)?.name ?? 'Unnamed area', s };
+      }
+    }
+    if (best) setSpot((x) => ({ id: best.id, name: best.name, n: (x?.n ?? 0) + 1, at: Date.now() }));
+  };
   const pick = (key: string | null) => {
     setSelected(key);
     if (key) setListed(key.slice(0, key.indexOf(KEY_SEP)));
@@ -336,7 +377,8 @@ export function App() {
   const sidebar: SidebarProps = {
     status, cfg, config: shown, adding, screen, setScreen, change, go, goToRides, addMap: () => void addMap(), notice: setNotice,
     showZones, setShowZones: toggleZones, placing, setPlacing: (p) => { setScreen('map'); setDrawing(false); setPlacing(p); },
-    drawing, drawShape, drawGroup, startDrawing, areas, groups, editArea, editGroup, editMembers,
+    drawing: drawing && !drawAvoid, drawShape, drawGroup, startDrawing, areas, groups, editArea, editGroup, editMembers,
+    drawingAvoid: drawing && drawAvoid ? drawShape : null, startAvoid: (k) => startDrawing(k, null, true), spot,
     openPlanner: () => { setDrawing(false); setPlacing(null); setPlanning(true); },
     listArea: (id) => { setScreen('map'); setSelected(null); setListed(id); },
   };
@@ -369,6 +411,14 @@ export function App() {
   /** What clicking the map does now, if anything. */
   const mapNotices = onMap && (
     <>
+      {/* On a phone the list is a sheet over the map, so a tap in an area only names it, with a way to the list. */}
+      {narrow && spot && spot.n !== spotClosed && !placing && !drawing && (
+        <div className="notice" role="status">
+          {spot.name}
+          {' '}<button onClick={() => { setSpot({ ...spot, at: Date.now() }); setSpotClosed(spot.n); setScreen('areas'); }}>Show in list</button>
+          {' '}<button aria-label="Close" onClick={() => setSpotClosed(spot.n)}>×</button>
+        </div>
+      )}
       {placing && (
         <div className="notice" role="status">
           {tap} the map where the zone should {placing.kind === 'new' ? 'go' : 'move to'}. <button onClick={() => setPlacing(null)}>Cancel</button>
@@ -378,8 +428,8 @@ export function App() {
         <div className="notice" role="status">
           {/* A finger can't hover, so there is no size to show until the second tap. */}
           {drawShape === 'circle'
-            ? (sketch ? (touch ? 'Now tap the edge of the area to finish.' : `${sizeLabel(sketch)}. Click again to finish.`) : `${tap} the centre of the area to search.`)
-            : (sketch ? (touch ? 'Now tap the opposite corner to finish.' : `${sizeLabel(sketch)}. Click the opposite corner to finish.`) : `${tap} one corner of the area to search.`)}
+            ? (sketch ? (touch ? 'Now tap the edge of the area to finish.' : `${sizeLabel(sketch)}. Click again to finish.`) : `${tap} the centre of the area to ${drawAvoid ? 'avoid' : 'search'}.`)
+            : (sketch ? (touch ? 'Now tap the opposite corner to finish.' : `${sizeLabel(sketch)}. Click the opposite corner to finish.`) : `${tap} one corner of the area to ${drawAvoid ? 'avoid' : 'search'}.`)}
           {drawGroup && ` It goes in ${groups.find((g) => g.id === drawGroup)?.name ?? 'the group'}.`}
           {' '}<button onClick={() => setDrawing(false)}>Cancel</button>
         </div>
@@ -392,7 +442,7 @@ export function App() {
       <MapView
         style={style} view={view} startView={m.view} focus={saved.focus} minZoom={m.minZoom} maxZoom={m.maxZoom}
         placing={placing !== null} onPlace={(at) => void place(at)} locate={narrow}
-        drawing={drawing} drawShape={drawShape} onDrawn={(s) => void drawn(s)} onDrawShape={setDrawn} onPickRoad={pick}
+        drawing={drawing} drawShape={drawShape} onDrawn={(s) => void drawn(s)} onDrawShape={setDrawn} onPickRoad={pick} onPickArea={pickArea}
         goTo={goTo} onWent={() => setGoTo(null)} onView={onView} onTileError={setOffline}
       />
       {listedArea && (

@@ -6,7 +6,7 @@ import type { MapInfo } from '../core/api.ts';
 import type { Config } from '../core/config.ts';
 import type { Shape } from '../core/shapes.ts';
 import { KINDS } from '../core/roads.ts';
-import { areaFeatures, buildStyle, outlineLayout, outlinePaint, type Bundled } from './mapstyle.ts';
+import { areaFeatures, avoidFeatures, avoidLayers, buildStyle, DRAW, drawLayers, outlineLayout, outlinePaint, type Bundled } from './mapstyle.ts';
 
 /** One colour per route, in the order they are listed. */
 export const ROUTE_COLORS = ['#e11d48', '#7c3aed', '#0891b2', '#ca8a04', '#16a34a'];
@@ -38,6 +38,10 @@ export interface PlanStyleInput {
   selected: string | null;
   start: [number, number] | null;
   finish: [number, number] | null;
+  /** Areas to avoid that are on. */
+  avoid?: Shape[];
+  /** An area to avoid is being drawn. */
+  drawing?: boolean;
 }
 
 /** Ridden paths in the heatmap's colours by times ridden, with its outline, most ridden on top. */
@@ -59,6 +63,8 @@ export function planStyle(p: PlanStyleInput): StyleSpecification {
       ...p.config,
       layers: p.baseMap ? p.config.layers.filter((l) => l.type !== 'heatmap' && l.type !== 'roads').map((l) => ({ ...l, opacity: l.opacity * 0.45 })) : [],
       zones: [],
+      // Drawn by the planner itself, on top of its paths.
+      avoid: [],
     },
     maps: p.maps, bundled: p.bundled, heatVersion: 0, showZones: false,
   });
@@ -94,6 +100,14 @@ export function planStyle(p: PlanStyleInput): StyleSpecification {
       // With ridden paths hidden, they are drawn like any other path: only the ridden look goes.
       { id: NETWORK_LINES, type: 'line', source: 'net', filter: p.ridden === 'hide' ? ['!', ['get', 'restricted']] : ['all', ['!', ['get', 'ridden']], ['!', ['get', 'restricted']]], layout: { 'line-join': 'round' }, paint: { 'line-color': kind, 'line-width': width(2.5), 'line-dasharray': [2, 1.5], 'line-opacity': faded } },
     );
+  }
+  if (p.avoid?.length) {
+    sources.avoid = { type: 'geojson', data: avoidFeatures(p.avoid) };
+    layers.push(...avoidLayers('avoid'));
+  }
+  if (p.drawing) {
+    sources[DRAW] = { type: 'geojson', data: { type: 'FeatureCollection', features: [] } };
+    layers.push(...drawLayers(null));
   }
   const shown = p.selected ? [...p.routes.filter((r) => r.id !== p.selected), ...p.routes.filter((r) => r.id === p.selected)] : p.routes;
   sources.routes = {

@@ -27,6 +27,11 @@ export interface Edge {
   ridden: number;
   /** How many of your rides went along it, where ridden. 0 when not ridden or not known. */
   passes?: number;
+  /**
+   * Of those, how many went a→b and how many b→a, counted the same way. Left out
+   * where not known. They can add up to more than `passes` where a ride went both ways.
+   */
+  dirs?: [number, number];
   /** Steepest descent in %, going a→b and going b→a. Left out, or NaN, where elevation is unknown. */
   down?: [number, number];
   /** Elevations every 10 m from a to b, for finding long descents. Left out where unknown. */
@@ -69,7 +74,10 @@ function onewayOf(t: Record<string, string>): 0 | 1 | -1 {
  * areas' shapes. Ways are split where they meet, so every junction is a node.
  * `ridden(lon, lat, bearing)` says whether you have ridden there, if known.
  */
-export function buildNetwork(ways: OsmWay[], shapes: Shape[], ridden?: (lon: number, lat: number, bearing: number) => boolean, passes?: (lon: number, lat: number, bearing: number) => number): Network {
+export function buildNetwork(
+  ways: OsmWay[], shapes: Shape[], ridden?: (lon: number, lat: number, bearing: number) => boolean,
+  passes?: (lon: number, lat: number, bearing: number) => number | [number, number, number],
+): Network {
   // Runs of consecutive nodes inside the shapes.
   const runs: { way: OsmWay; kind: RoadKind; ids: number[]; pts: [number, number][] }[] = [];
   for (const way of ways) {
@@ -141,17 +149,28 @@ function riddenShare(pts: [number, number][], len: number, ridden: (lon: number,
   return n ? hit / n : 0;
 }
 
-/** Like riddenShare, and how many rides went along it: the middle count of the points ridden. */
-function passShare(pts: [number, number][], len: number, passes: (lon: number, lat: number, bearing: number) => number): { ridden: number; passes: number } {
-  const counts: number[] = [];
-  let n = 0;
+/**
+ * Like riddenShare, and how many rides went along it: the middle count of the
+ * points ridden. Where `passes` also says which way they went ([all, along, against]),
+ * the same middle counts for each way.
+ */
+function passShare(pts: [number, number][], len: number, passes: (lon: number, lat: number, bearing: number) => number | [number, number, number]): { ridden: number; passes: number; dirs?: [number, number] } {
+  const counts: number[] = [], fwd: number[] = [], back: number[] = [];
+  let n = 0, directed = false;
   walk(pts, Math.max(SAMPLE, len / 200), (lon, lat, bearing) => {
     n++;
     const c = passes(lon, lat, bearing);
-    if (c) counts.push(c);
+    const all = typeof c === 'number' ? c : c[0];
+    if (typeof c !== 'number') directed = true;
+    if (!all) return;
+    counts.push(all);
+    if (typeof c !== 'number') {
+      fwd.push(c[1]);
+      back.push(c[2]);
+    }
   });
-  counts.sort((a, b) => a - b);
-  return { ridden: n ? counts.length / n : 0, passes: counts.length ? counts[Math.floor(counts.length / 2)]! : 0 };
+  const mid = (xs: number[]) => (xs.length ? xs.sort((a, b) => a - b)[Math.floor(xs.length / 2)]! : 0);
+  return { ridden: n ? counts.length / n : 0, passes: mid(counts), ...(directed ? { dirs: [mid(fwd), mid(back)] as [number, number] } : {}) };
 }
 
 /** Calls `fn` every `step` metres along a line, with the bearing there in radians. */
@@ -215,7 +234,17 @@ export class RideIndex {
   /** How many different rides passed here, going roughly along `bearing` (either way). */
   passes = (lon: number, lat: number, bearing: number): number => this.count(lon, lat, bearing, false);
 
-  private count(lon: number, lat: number, bearing: number, any: boolean): number {
+  /**
+   * How many different rides passed here going roughly along `bearing` either way,
+   * and of those, how many went the way of `bearing` and how many the other way.
+   */
+  directed = (lon: number, lat: number, bearing: number): [number, number, number] => {
+    const fwd = new Set<number>(), back = new Set<number>();
+    const all = this.count(lon, lat, bearing, false, fwd, back);
+    return [all, fwd.size, back.size];
+  };
+
+  private count(lon: number, lat: number, bearing: number, any: boolean, fwd?: Set<number>, back?: Set<number>): number {
     const rides = new Set<number>();
     const [x, y] = this.xy(lon, lat);
     const cx = this.cell(x), cy = this.cell(y);
@@ -230,9 +259,11 @@ export class RideIndex {
           const t = Math.max(0, Math.min(1, ((x - x0) * sx + (y - y0) * sy) / l2));
           if (Math.hypot(x - x0 - t * sx, y - y0 - t * sy) > this.near) continue;
           // Along, not across: within about 45° either way.
-          if (Math.abs((sx * dx + sy * dy) / Math.sqrt(l2)) >= 0.7) {
+          const along = (sx * dx + sy * dy) / Math.sqrt(l2);
+          if (Math.abs(along) >= 0.7) {
             if (any) return 1;
             rides.add(this.rideOf[id]!);
+            (along > 0 ? fwd : back)?.add(this.rideOf[id]!);
           }
         }
       }

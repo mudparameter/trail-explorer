@@ -53,15 +53,22 @@ export class BrowserRideStore implements RideStore {
 
   /** Tracks in date order, so the heatmap always comes out the same. Leaves out the kinds of activity in `hide`. */
   async tracks(hide: Activity[] = []): Promise<Float64Array[]> {
+    return (await this.tracksWithBikes(hide)).tracks;
+  }
+  /** Like tracks, and whether each is a bike ride. */
+  async tracksWithBikes(hide: Activity[] = []): Promise<{ tracks: Float64Array[]; bikes: boolean[] }> {
     const want = [...this.rides.values()]
       .filter((r) => r.status === 'done' && !hide.includes(activityOf(r.sport)))
       .sort((a, b) => (a.startedAt < b.startedAt ? -1 : a.startedAt > b.startedAt ? 1 : a.id < b.id ? -1 : 1));
-    const out: Float64Array[] = [];
+    const tracks: Float64Array[] = [], bikes: boolean[] = [];
     for (const r of want) {
       const b = await get<ArrayBuffer>('tracks', r.id);
-      if (b) out.push(new Float64Array(b));
+      if (b) {
+        tracks.push(new Float64Array(b));
+        bikes.push(activityOf(r.sport) === 'cycling');
+      }
     }
-    return out;
+    return { tracks, bikes };
   }
 
   counts() {

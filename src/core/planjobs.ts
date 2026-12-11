@@ -11,6 +11,8 @@ import { addHeights, DESCENT_DEFAULTS, type DescentWish } from './descent.ts';
 import { KINDS } from './roads.ts';
 import { decodeTerrarium, Elevation, TERRAIN_ZOOM } from './terrain.ts';
 import { unpackTrack } from './track.ts';
+import { CAUTION_DEFAULT, isCaution, type Caution } from './caution.ts';
+import { isShape } from './areas.ts';
 
 export interface NetworkJob {
   key: string;
@@ -18,6 +20,8 @@ export interface NetworkJob {
   shapes: Shape[];
   /** Packed tracks of the rides that count as ridden. */
   tracks: Float64Array[];
+  /** Whether each track is a bike ride. Only bike rides show which way a path can be ridden. Left out: all are. */
+  bikes?: boolean[];
   bounds: [number, number, number, number];
   /** Where the host keeps elevation tiles, passed back to its tile reader. */
   terrain: string;
@@ -65,7 +69,15 @@ function elevation(terrain: string) {
 export function network(job: NetworkJob): NetworkResult {
   const lines = job.tracks.flatMap((t) => unpackTrack(t));
   const index = new RideIndex(lines, job.bounds);
-  const net = buildNetwork(job.ways, job.shapes, index.ridden, index.passes);
+  // Which way you ride a path counts only from bike rides: walking up a downhill trail doesn't make it a climb you can ride.
+  const bikeIndex = job.bikes && job.bikes.some((b) => !b) ? new RideIndex(job.tracks.flatMap((t, i) => (job.bikes![i] === false ? [] : unpackTrack(t))), job.bounds) : index;
+  const passes = (lon: number, lat: number, bearing: number): [number, number, number] => {
+    const all = index.passes(lon, lat, bearing);
+    if (!all) return [0, 0, 0];
+    const [, fwd, back] = bikeIndex.directed(lon, lat, bearing);
+    return [all, fwd, back];
+  };
+  const net = buildNetwork(job.ways, job.shapes, index.ridden, passes);
   // How steep each path is going down either way, so a limit on descents can leave it out.
   const ele = elevation(job.terrain);
   const at = (lon: number, lat: number) => ele.at(lon, lat);
@@ -201,7 +213,7 @@ export function magic({ key, request, seen = [] }: { key: string; request: Magic
         start: request.start, finish: request.finish, distance: dist, climb: Math.round((prof.climbPerKm * dist) / 1000), newTrail,
         kinds: ['trail', 'track', 'cycleway', 'road'], allowRestricted: false,
         maxUp: prof.maxUp, maxDown: prof.maxDown, maxLevel: prof.maxLevel, variant: request.variant ?? 0, favorites: request.favorites === true,
-        descent: request.descent ?? null,
+        descent: request.descent ?? null, caution: request.caution ?? CAUTION_DEFAULT, avoid: request.avoid ?? [],
       };
       let planned: Planned[];
       try {
@@ -225,10 +237,12 @@ export function magic({ key, request, seen = [] }: { key: string; request: Magic
   const favLength = request.favorites ? [...favoriteEdges(net)].reduce((n, i) => n + net.edges[i]!.len, 0) : 0;
   const score = ({ r }: { r: PlannedRoute }) => {
     const off = Math.abs(r.stats.distance - d);
+    // The wrong way on rough paths, and areas to avoid, as the planner itself weighs them.
+    const doubt = 6 * (((r.against ?? 0) + (r.unproven ?? 0) + (r.avoided ?? 0)) / Math.max(1, r.stats.distance));
     const perKm = r.stats.gain / Math.max(1, r.stats.distance / 1000);
     const favWant = Math.min(r.stats.distance / 4, favLength);
     const fav = favLength ? 2 * Math.max(0, 1 - (r.favorite ?? 0) / Math.max(favWant, 1)) : 0;
-    return (off <= tol ? 0 : 10 + off / Math.max(tol, 1)) + 3 * Math.abs(r.rating.level - want) + Math.abs(perKm - prof.climbPerKm) / prof.climbPerKm + (0.3 * off) / Math.max(tol, 1) + fav;
+    return (off <= tol ? 0 : 10 + off / Math.max(tol, 1)) + 3 * Math.abs(r.rating.level - want) + Math.abs(perKm - prof.climbPerKm) / prof.climbPerKm + (0.3 * off) / Math.max(tol, 1) + fav + doubt;
   };
   return pickDiverse(net, all.map((x) => ({ ...x, s: score(x) })).sort((a, b) => a.s - b.s || (a.r.id < b.r.id ? -1 : 1)));
 }
@@ -252,6 +266,18 @@ function descentOf(x: any): DescentWish | null {
   return { length: x.length, maxClimb: x.maxClimb, minGrade: x.minGrade };
 }
 const point = (p: unknown): p is [number, number] => Array.isArray(p) && p.length === 2 && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90;
+/** How careful to be about direction, checked: Balanced when left out. */
+function cautionOf(x: unknown): Caution {
+  if (x === undefined || x === null) return CAUTION_DEFAULT;
+  if (!isCaution(x)) throw new Error('Choose how careful to be about steep and rough trails.');
+  return x;
+}
+/** Areas to avoid, checked. */
+function avoidOf(x: unknown): Shape[] {
+  if (x === undefined || x === null) return [];
+  if (!Array.isArray(x) || x.length > 500 || !x.every(isShape)) throw new Error('One of the areas to avoid is not a circle or rectangle on the map.');
+  return x;
+}
 
 /** A request for routes from the window, checked, as the planRoutes job takes it. Throws a message for people. */
 export function planRoutesJob(key: unknown, x: unknown, o: unknown): { key: string; request: PlanRequest; seen: string[]; difficulty: Difficulty | null } {
@@ -269,7 +295,7 @@ export function planRoutesJob(key: unknown, x: unknown, o: unknown): { key: stri
   const request: PlanRequest = {
     start: r.start, finish: r.finish, distance: r.distance, climb: r.climb, newTrail: r.newTrail, kinds, allowRestricted: r.allowRestricted === true,
     maxDown: r.maxDown ?? null, maxUp: r.maxUp ?? null, variant: more.variant, favorites: r.favorites === true, tolerance: r.tolerance ?? null,
-    descent: descentOf(r.descent),
+    descent: descentOf(r.descent), caution: cautionOf(r.caution), avoid: avoidOf(r.avoid),
   };
   return { key, request, seen: more.seen, difficulty: more.difficulty };
 }
@@ -282,5 +308,5 @@ export function planMagicJob(key: unknown, x: unknown, o: unknown): { key: strin
   if (!(typeof r.tolerance === 'number' && r.tolerance >= 0 && r.tolerance <= 100_000)) throw new Error('Choose how far off the distance may be, from 0 to 100 km.');
   if (!(r.difficulty in MAGIC)) throw new Error('Choose a difficulty for magic routes.');
   const more = planMore(o);
-  return { key, request: { start: r.start, finish: r.finish, distance: r.distance, tolerance: r.tolerance, difficulty: r.difficulty, variant: more.variant, favorites: r.favorites === true, descent: descentOf(r.descent) }, seen: more.seen };
+  return { key, request: { start: r.start, finish: r.finish, distance: r.distance, tolerance: r.tolerance, difficulty: r.difficulty, variant: more.variant, favorites: r.favorites === true, descent: descentOf(r.descent), caution: cautionOf(r.caution), avoid: avoidOf(r.avoid) }, seen: more.seen };
 }

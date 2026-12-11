@@ -138,6 +138,9 @@ downloads what each one needs.
     { "id": "k3x9qa", "name": "Calderona", "center": [-0.47, 39.7], "radius": 1500, "on": true, "hide": ["road"], "group": "g-4kd02x" },
     { "id": "p0z7mm", "box": [-0.46, 39.69, -0.43, 39.73], "on": true, "hide": ["road"], "group": "g-4kd02x" },
     { "center": [-0.52, 39.65], "radius": 800 }
+  ],
+  "avoid": [
+    { "id": "x-8f2kq1", "name": "Housing estate", "box": [-0.475, 39.695, -0.468, 39.701], "on": true }
   ]
 }
 ```
@@ -160,6 +163,13 @@ list of roads and trails, counting overlaps once; `false` (the default) keeps
 each shape its own area, listed under the group. Circles and rectangles can
 share a group. A group with no shapes is dropped the next time the app saves
 the file.
+
+`avoid` is optional: circles and rectangles the route planner keeps routes
+out of, such as neighbourhoods it would otherwise wind through. They take the
+same `center` and `radius` or `box`, an optional `name`, and `on`: whether
+the planner uses them (and the map shows them). Paths inside one are used only
+when there is no other way, such as from a start inside it. Draw them in the
+app under Areas to avoid, on the map or in the route planner.
 
 The road data is not in this folder. The app keeps one shared copy of it
 (`osm.db` in its data folder), so overlapping areas never download or store

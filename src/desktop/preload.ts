@@ -53,6 +53,9 @@ const api: TrailApi = {
   addGroup: (name, ids) => call('addGroup', name, ids),
   editGroup: (id, e) => call('editGroup', id, e),
   removeGroup: (id, withAreas) => call('removeGroup', id, withAreas),
+  addAvoid: (a) => call('addAvoid', a),
+  editAvoid: (id, e) => call('editAvoid', id, e),
+  removeAvoid: (id) => call('removeAvoid', id),
   planPrepare: (ids) => call('planPrepare', ids),
   onPlanProgress: (fn) => {
     const h = (_: unknown, p: PlanProgress) => fn(p);

@@ -115,6 +115,15 @@ export class Store {
         return new Float64Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer);
       });
   }
+  /** Whether each of `tracks(hide)` is a bike ride, in the same order. */
+  trackBikes(hide: Activity[] = []): boolean[] {
+    return this.db
+      .prepare("SELECT sport FROM ride WHERE status = 'done' AND track IS NOT NULL ORDER BY started_at, id")
+      .all()
+      .map((r) => activityOf(String(r.sport)))
+      .filter((a) => !hide.length || !hide.includes(a))
+      .map((a) => a === 'cycling');
+  }
   /** Rides with a track, by kind of activity. */
   activityCounts(): Partial<Record<Activity, number>> {
     const out: Partial<Record<Activity, number>> = {};

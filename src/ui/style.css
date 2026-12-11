@@ -251,3 +251,21 @@ table.routes .name input { min-width: 160px; }
 .narrow table.bands { display: block; max-width: 100%; overflow-x: auto; }
 .narrow .bands input[aria-label$='legend text'] { width: 110px; }
 .narrow .bands input[type='number'] { width: 56px; }
+
+/* Care on steep and rough trails: a slider from Off to Strict. */
+.caution input[type='range'] { width: 100%; }
+.caution .caution-ends { justify-content: space-between; margin-top: -0.2rem; }
+.avoid-list .swatch { vertical-align: middle; }
+
+/* A route's rideability: a score, with reasons that fold out. */
+.rideability { font-size: 0.85rem; margin: 4px 0; }
+.rideability summary { cursor: pointer; }
+.rideability.good summary strong { color: #15803d; }
+.rideability.ok summary strong { color: #4d7c0f; }
+.rideability.fair summary strong { color: #b45309; }
+.rideability.poor summary strong { color: #b91c1c; }
+.rideability ul { list-style: none; margin: 4px 0; padding: 0; }
+.rideability li { display: flex; gap: 6px; }
+.rideability .pts { flex: none; min-width: 2.2em; text-align: right; font-variant-numeric: tabular-nums; }
+.rideability li.minus .pts { color: #b91c1c; }
+.rideability li.plus .pts { color: #15803d; }
