@@ -9,8 +9,8 @@ interface Props {
   style: StyleSpecification;
   /** Fitted to when it changes. */
   bounds: Bounds | null;
-  /** What a click on the map does, if anything. */
-  clicking: 'start' | 'finish' | null;
+  /** What a click on the map does, if anything: place the start or finish, or add a point to a route being drawn. */
+  clicking: 'start' | 'finish' | 'point' | null;
   onClick(at: [number, number]): void;
   /** A route line was clicked. */
   onPickRoute?(id: string): void;
@@ -21,14 +21,16 @@ interface Props {
   onDrawn?(s: Shape): void;
   /** The shape so far while drawing, or null before the first click. */
   onDrawShape?(s: Shape | null): void;
+  /** A numbered point of a route being drawn was dragged here. */
+  onMovePoint?(i: number, at: [number, number]): void;
 }
 
 /** The map of the route planner and of a saved route. */
-export function PlanMap({ style, bounds, clicking, onClick, onPickRoute, hover, drawing = null, onDrawn, onDrawShape }: Props) {
+export function PlanMap({ style, bounds, clicking, onClick, onPickRoute, hover, drawing = null, onDrawn, onDrawShape, onMovePoint }: Props) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<GLMap | null>(null);
-  const cb = useRef({ clicking, onClick, onPickRoute, drawing, onDrawn, onDrawShape });
-  cb.current = { clicking, onClick, onPickRoute, drawing, onDrawn, onDrawShape };
+  const cb = useRef({ clicking, onClick, onPickRoute, drawing, onDrawn, onDrawShape, onMovePoint });
+  cb.current = { clicking, onClick, onPickRoute, drawing, onDrawn, onDrawShape, onMovePoint };
   /** The first click of the shape being drawn. */
   const first0 = useRef<[number, number] | null>(null);
 
@@ -64,6 +66,10 @@ export function PlanMap({ style, bounds, clicking, onClick, onPickRoute, hover, 
         }
         return;
       }
+      if (dragged.current) {
+        dragged.current = false;
+        return;
+      }
       if (cb.current.clicking) {
         cb.current.onClick(e.lngLat.toArray() as [number, number]);
         return;
@@ -79,12 +85,45 @@ export function PlanMap({ style, bounds, clicking, onClick, onPickRoute, hover, 
     m.on('mouseleave', 'route-line', () => {
       if (!cb.current.clicking) m.getCanvas().style.cursor = '';
     });
+    // Dragging a numbered point of a route being drawn moves it: the point follows the mouse, and the route is worked out when it is let go.
+    const pointAtMouse = (p: { x: number; y: number }) => {
+      if (!m.getLayer('drawn-points')) return null;
+      const hit = m.queryRenderedFeatures([[p.x - 8, p.y - 8], [p.x + 8, p.y + 8]], { layers: ['drawn-points'] })[0];
+      return hit ? Number(hit.properties.n) - 1 : null;
+    };
+    m.on('mousedown', (e) => {
+      if (cb.current.clicking !== 'point' || !cb.current.onMovePoint) return;
+      const i = pointAtMouse(e.point);
+      if (i === null) return;
+      e.preventDefault();
+      m.getCanvas().style.cursor = 'grabbing';
+      const src = m.getSource('drawn-points') as GeoJSONSource;
+      const data = structuredClone((m.getStyle().sources['drawn-points'] as { data: GeoJSON.FeatureCollection<GeoJSON.Point> }).data);
+      let moved = false;
+      const move = (ev: { lngLat: { toArray(): number[] } }) => {
+        moved = true;
+        data.features[i]!.geometry.coordinates = ev.lngLat.toArray();
+        src.setData(data);
+      };
+      m.on('mousemove', move);
+      m.once('mouseup', (ev) => {
+        m.off('mousemove', move);
+        m.getCanvas().style.cursor = 'crosshair';
+        if (!moved) return;
+        dragged.current = true;
+        cb.current.onMovePoint?.(i, ev.lngLat.toArray() as [number, number]);
+      });
+    });
+    m.on('mousemove', (e) => {
+      if (cb.current.clicking === 'point' && cb.current.onMovePoint && !e.originalEvent.buttons) m.getCanvas().style.cursor = pointAtMouse(e.point) === null ? 'crosshair' : 'grab';
+    });
     m.on('error', (e) => console.error('Map error:', e.error?.message));
     map.current = m;
     (window as any).__planMap = m; // used by the automated checks
     return () => m.remove();
   }, []);
 
+  const dragged = useRef(false);
   const first = useRef(true);
   useEffect(() => {
     if (first.current) first.current = false;
@@ -98,7 +137,7 @@ export function PlanMap({ style, bounds, clicking, onClick, onPickRoute, hover, 
     if (!m) return;
     m.getCanvas().style.cursor = clicking || drawing ? 'crosshair' : '';
     // Two clicks to draw would otherwise zoom in.
-    if (drawing) m.doubleClickZoom.disable();
+    if (drawing || clicking === 'point') m.doubleClickZoom.disable();
     else m.doubleClickZoom.enable();
     if (!drawing) first0.current = null;
   }, [clicking, drawing]);

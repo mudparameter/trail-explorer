@@ -54,6 +54,12 @@ export interface PlanRequest {
   caution?: Caution;
   /** Areas to keep routes out of: their paths are used only when there is no other way. */
   avoid?: Shape[];
+  /**
+   * In place of the usual weights: how much unridden trail costs per metre
+   * compared with ridden (below 1 seeks it out), and the cost of each kind of path.
+   * For routes drawn point by point.
+   */
+  costs?: { fresh: number; kinds?: Partial<Record<RoadKind, number>> };
 }
 
 /** Paths inside areas to avoid cost this much more, so routes use them only when there is no other way, such as from a start inside one. */
@@ -281,7 +287,8 @@ export class Planner {
   constructor(net: Network, req: PlanRequest) {
     this.net = net;
     this.req = req;
-    const { discount } = NEW[req.newTrail];
+    const discount = req.costs?.fresh ?? NEW[req.newTrail].discount;
+    const kindCost = { ...KIND_COST, ...req.costs?.kinds };
     const caution = CAUTIONS[req.caution ?? CAUTION_DEFAULT];
     this.doubts = net.edges.flatMap((e) => [doubt(e, 0, caution), doubt(e, 1, caution)]);
     this.avoided = req.avoid?.length ? avoidShares(net, req.avoid) : new Float32Array(net.edges.length);
@@ -296,7 +303,7 @@ export class Planner {
       // Another variant weighs each path a little differently, so the search finds other ways.
       const jitter = req.variant ? 1 + 0.6 * hash01(i, req.variant) : 1;
       const fav = this.favs.has(i) ? FAVORITE_COST : 1;
-      const c = ok ? e.len * KIND_COST[e.kind] * (e.ridden + (1 - e.ridden) * discount) * jitter * fav : Infinity;
+      const c = ok ? e.len * kindCost[e.kind] * (e.ridden + (1 - e.ridden) * discount) * jitter * fav : Infinity;
       // Too steep to ride down, or up, that way. Climbing one way is descending the
       // other, so the descent going back is the climb. Unknown elevation (NaN) never rules a path out.
       const maxDown = req.maxDown ?? null, maxUp = req.maxUp ?? null;
@@ -464,6 +471,42 @@ export class Planner {
       steps, line, distance, fresh, repeated, favorite, kinds, level, restricted, heading: compass(s.lon, s.lat, mid[0], mid[1]), against, unproven, avoided, rough, roughKnown,
       ...(span ? { descent: { from: at[0], to: at[1], length: span.descent.length, drop: span.descent.drop } } : {}),
     };
+  }
+
+  // --- for routes drawn point by point ---------------------------------------------------
+
+  /** The junction nearest a point that some allowed path leaves from, and how far away it is in metres; null when there is none. */
+  snap(p: [number, number]): { node: number; off: number } | null {
+    const n = this.nearest(p, null);
+    if (n < 0) return null;
+    const q = this.net.nodes[n]!;
+    return { node: n, off: metres(p[0], p[1], q.lon, q.lat) };
+  }
+
+  private legs = new Map<string, Step[] | null>();
+  /** The best way from one junction to another on its own, or null when there is none. Kept, as points are added one at a time. */
+  leg(from: number, to: number): Step[] | null {
+    const key = `${from}>${to}`;
+    if (!this.legs.has(key)) {
+      this.legs.set(key, this.path(from, to, new Set()));
+      if (this.legs.size > 2000) this.legs.delete(this.legs.keys().next().value!);
+    }
+    return this.legs.get(key)!;
+  }
+
+  /** A route's totals from its edges in order, as planned routes have them. */
+  summarize(steps: Step[]): Planned {
+    return this.summary(steps);
+  }
+
+  /** Why riding an edge one way is doubtful under the request's caution, or null. */
+  doubtOf(edge: number, back: boolean): Doubt | null {
+    return this.doubts[edge * 2 + (back ? 1 : 0)] ?? null;
+  }
+
+  /** Share of an edge inside areas to avoid. */
+  avoidedShare(edge: number): number {
+    return this.avoided[edge] ?? 0;
   }
 
   /** Up to `count` different routes for the request, best first. */

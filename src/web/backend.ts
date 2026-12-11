@@ -13,9 +13,10 @@ import { configZip, readConfigZip } from '../core/configzip.ts';
 import { DEFAULTS, FILES, type Config, type LayerDef, type Problem } from '../core/config.ts';
 import * as E from '../core/edits.ts';
 import { overpass } from '../core/overpass.ts';
-import { planMagicJob, planRoutesJob, type NetworkJob, type NetworkResult } from '../core/planjobs.ts';
+import { planMagicJob, planManualJob, planRoutesJob, type NetworkJob, type NetworkResult } from '../core/planjobs.ts';
 import type { OsmWay } from '../core/roads.ts';
 import { gpxLine, routeGpx, statsOfLine, type PlannedRoute } from '../core/route.ts';
+import type { ManualRoute } from '../core/manual.ts';
 import { isRouteId, parseRoutes, routeFile, ROUTES_FILE, routesText, type SavedRoute } from '../core/routes.ts';
 import { shapeBounds } from '../core/shapes.ts';
 import { terrainTiles } from '../core/terrain.ts';
@@ -383,6 +384,11 @@ export async function webTrail(opts: WebOptions = {}): Promise<{ trail: TrailApi
     planMagic: (key, r, o) => result(async () => {
       planned = await runJob<PlannedRoute[]>('planMagic', planMagicJob(key, r, o));
       return planned;
+    }),
+    planManual: (key, r) => result(async () => {
+      const route = await runJob<ManualRoute>('planManual', planManualJob(key, r));
+      planned = [route];
+      return route;
     }),
 
     getRoutes: async () => parseRoutes(files.read(ROUTES_FILE)),

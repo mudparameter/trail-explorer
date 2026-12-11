@@ -1,5 +1,6 @@
 import type { FeatureCollection } from 'geojson';
 import type { MagicRequest, PlanRequest } from './planner.ts';
+import type { ManualRequest, ManualRoute } from './manual.ts';
 import type { Difficulty, PlannedRoute, RouteStats } from './route.ts';
 import type { SavedRoute } from './routes.ts';
 import type { Activity } from './activities.ts';
@@ -260,6 +261,8 @@ export interface TrailApi {
   planRoutes(key: string, request: PlanRequest, more?: PlanMore): Promise<Result<PlannedRoute[]>>;
   /** Routes near a distance and of a difficulty, with everything else chosen to suit it. */
   planMagic(key: string, request: Omit<MagicRequest, 'variant'>, more?: PlanMore): Promise<Result<PlannedRoute[]>>;
+  /** The route through points placed by hand, with each leg's stats. It can then be saved like a planned one. */
+  planManual(key: string, request: ManualRequest): Promise<Result<ManualRoute>>;
   getRoutes(): Promise<SavedRoute[]>;
   getRoute(id: string): Promise<Result<RouteDetail>>;
   /** Saves one of the routes just planned. Returns it as saved. */

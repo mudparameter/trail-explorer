@@ -8,7 +8,7 @@ import { shapeBounds } from '../core/shapes.ts';
 import { gpxLine, routeGpx, statsOfLine, type PlannedRoute } from '../core/route.ts';
 import { isRouteId, parseRoutes, routeFile, ROUTES_FILE, routesText, type SavedRoute } from '../core/routes.ts';
 import { TERRAIN_URL, TERRAIN_ZOOM, terrainTiles } from '../core/terrain.ts';
-import { planMagicJob, planRoutesJob, type NetworkJob, type NetworkResult } from '../core/planjobs.ts';
+import { planMagicJob, planManualJob, planRoutesJob, type NetworkJob, type NetworkResult } from '../core/planjobs.ts';
 import { fetchTerrain } from './terrain.ts';
 import { APP_ZONES, DEFAULTS, FILES, fileText, mapOrigins, newMapIndex, type Config, type LayerDef, type Problem } from '../core/config.ts';
 import { AREAS_FILE, areasText, type Area, type AreaGroup, type AvoidArea } from '../core/areas.ts';
@@ -649,6 +649,11 @@ function start() {
   handle('planMagic', (key: unknown, r: unknown, o: unknown) => result(async () => {
     planned = await runJob<PlannedRoute[]>('planMagic', planMagicJob(key, r, o));
     return planned;
+  }));
+  handle('planManual', (key: unknown, r: unknown) => result(async () => {
+    const route = await runJob<PlannedRoute>('planManual', planManualJob(key, r));
+    planned = [route];
+    return route;
   }));
 
   // Saved routes live in the config folder: routes.json and a .gpx file each.

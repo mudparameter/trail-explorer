@@ -64,6 +64,7 @@ const api: TrailApi = {
   },
   planRoutes: (k, r, o) => call('planRoutes', k, r, o),
   planMagic: (k, r, o) => call('planMagic', k, r, o),
+  planManual: (k, r) => call('planManual', k, r),
   getRoutes: () => call('getRoutes'),
   getRoute: (id) => call('getRoute', id),
   saveRoute: (id, n) => call('saveRoute', id, n),

@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AreaView, Bounds, GroupView, MapInfo, PlanNetwork, PlanProgress } from '../core/api.ts';
 import { bandLabels, type Config } from '../core/config.ts';
 import { DESCENT_DEFAULTS, type DescentWish } from '../core/descent.ts';
 import { insideAny, MIN_AREA, MIN_SIDE, shapeProblem, type Shape } from '../core/shapes.ts';
 import { CAUTION_DEFAULT, CAUTIONS, isCaution, type Caution } from '../core/caution.ts';
 import { AvoidList } from './Avoid.tsx';
+import { CautionControl, ManualPanel, useManual } from './Manual.tsx';
+import { RichProfile } from './RichProfile.tsx';
 import type { Level, NewTrail, PlanRequest } from '../core/planner.ts';
 import { height, km, type PlannedRoute } from '../core/route.ts';
 import { distance, KINDS, type RoadKind } from '../core/roads.ts';
@@ -90,7 +92,17 @@ export function Planner({ config, maps, bundled, areas, groups, exit, showRoutes
   const [descentLen, setDescentLen] = useState('10');
   const [descentClimb, setDescentClimb] = useState(String(DESCENT_DEFAULTS.maxClimb));
   const [descentGrade, setDescentGrade] = useState(String(DESCENT_DEFAULTS.minGrade));
-  const [caution, setCaution] = useState<Caution>(savedCaution);
+  const [caution, setCautionState] = useState<Caution>(savedCaution);
+  const setCaution = (v: Caution) => {
+    setCautionState(v);
+    try {
+      localStorage.setItem(CAUTION_KEY, String(v));
+    } catch {}
+  };
+  /** Routes suggested by the planner, or drawn point by point. */
+  const [mode, setMode] = useState<'suggest' | 'draw'>('suggest');
+  /** Zooms the drawn route's profile to a leg. */
+  const [focus, setFocus] = useState<{ from: number; to: number; n: number } | null>(null);
   /** The kind of area to avoid being drawn, if one is, and the shape so far. */
   const [drawingAvoid, setDrawingAvoid] = useState<Shape['kind'] | null>(null);
   const [sketch, setSketch] = useState<Shape | null>(null);
@@ -105,7 +117,7 @@ export function Planner({ config, maps, bundled, areas, groups, exit, showRoutes
   /** On a phone the steps are a sheet under the map, put away while placing points. */
   const [sheet, setSheet] = useState(true);
   useEffect(() => {
-    if (narrow) setSheet(!clicking);
+    if (narrow) setSheet(clicking !== 'start' && clicking !== 'finish');
   }, [clicking, narrow]);
 
   useEffect(() => trail.onPlanProgress(setProgress), []);
@@ -122,10 +134,23 @@ export function Planner({ config, maps, bundled, areas, groups, exit, showRoutes
   const usable = areas.filter((a) => a.state === 'ready');
   const shapes = useMemo(() => areas.filter((a) => chosen.has(a.id)).map((a) => a.shape), [areas, chosen]);
   const avoid = useMemo(() => config.avoid.filter((a) => a.on).map((a) => a.shape), [config.avoid]);
+  const drawMode = mode === 'draw' && net !== null;
+  const m = useManual({ netKey: mode === 'draw' ? net?.key ?? null : null, kinds, allowRestricted, caution, avoid });
+  // A drawn route opens its profile the first time there is one.
+  const hadRoute = useRef(false);
+  useEffect(() => {
+    if (m.route && !hadRoute.current) setProfile(true);
+    hadRoute.current = !!m.route;
+  }, [m.route]);
   const sel = routes.find((r) => r.id === selected) ?? null;
   const style = useMemo(
-    () => planStyle({ config, maps, bundled, baseMap, ridden, shapes, network: net?.geojson ?? null, routes, selected, start, finish: loop ? null : finish, avoid, drawing: drawingAvoid !== null }),
-    [config, maps, bundled, baseMap, ridden, shapes, net, routes, selected, start, finish, loop, avoid, drawingAvoid],
+    () => planStyle({
+      config, maps, bundled, baseMap, ridden, shapes, network: net?.geojson ?? null, avoid, drawing: drawingAvoid !== null,
+      ...(drawMode
+        ? { routes: [], selected: null, start: null, finish: null, drawn: { points: m.points, line: m.route?.line ?? null, segments: m.route?.segments ?? [], colorBy: m.colorBy, moving: m.moving } }
+        : { routes, selected, start, finish: loop ? null : finish }),
+    }),
+    [config, maps, bundled, baseMap, ridden, shapes, net, routes, selected, start, finish, loop, avoid, drawingAvoid, drawMode, m.points, m.route, m.colorBy, m.moving],
   );
   const report = async (r: Promise<{ ok: boolean; error?: string }>) => {
     const x = await r;
@@ -166,6 +191,7 @@ export function Planner({ config, maps, bundled, areas, groups, exit, showRoutes
     setNet(r.value);
     setFit(r.value.bounds);
     setStep(2);
+    if (mode === 'draw') return;
     if (!start || !insideAny(shapes, start[0], start[1])) {
       setStart(null);
       setFinish(null);
@@ -175,6 +201,7 @@ export function Planner({ config, maps, bundled, areas, groups, exit, showRoutes
   const clicked = (at: [number, number]) => {
     if (!insideAny(shapes, at[0], at[1])) return setError('That is outside the chosen areas. Click inside one.');
     setError(null);
+    if (drawMode) return void m.click(at);
     if (clicking === 'start') {
       setStart(at);
       if (!loop && !finish) setClicking('finish');
@@ -278,6 +305,10 @@ export function Planner({ config, maps, bundled, areas, groups, exit, showRoutes
               <span className="small">{sheet ? 'Show more map ▾' : 'Show the steps ▴'}</span>
             </button>
           )}
+          <div className="plan-mode" role="radiogroup" aria-label="How to make a route">
+            <button role="radio" aria-checked={mode === 'suggest'} className={mode === 'suggest' ? 'on' : undefined} onClick={() => setMode('suggest')}>Suggest routes</button>
+            <button role="radio" aria-checked={mode === 'draw'} className={mode === 'draw' ? 'on' : undefined} onClick={() => { setMode('draw'); setClicking(null); if (net && step > 1) setStep(2); }}>Draw my own</button>
+          </div>
           <section className="step">
             {head(1, 'Areas', `${chosen.size} area${chosen.size === 1 ? '' : 's'}${net ? ` · ${distance(net.total)} of paths${rides ? `, ${pct(net.ridden / (net.total || 1))} ridden` : ''}` : ''}`)}
             {step === 1 && (
@@ -329,6 +360,12 @@ export function Planner({ config, maps, bundled, areas, groups, exit, showRoutes
             {net && net.missingElevation > 0 && <p className="small error">Elevation for {net.missingElevation} map tile{net.missingElevation === 1 ? '' : 's'} could not be downloaded, so climbing there is unknown.</p>}
           </section>
 
+          {mode === 'draw' && net && step > 1 && (
+            <ManualPanel m={m} kinds={kinds} setKinds={setKinds} allowRestricted={allowRestricted} setAllowRestricted={setAllowRestricted}
+              caution={caution} setCaution={setCaution} rides={rides} tap={tap} profileOpen={profile} showProfile={() => setProfile(true)}
+              focusLeg={(from, to) => { setProfile(true); setFocus((f) => ({ from, to, n: (f?.n ?? 0) + 1 })); if (narrow) setSheet(false); }} />
+          )}
+          {mode === 'suggest' && <>
           <section className="step">
             {head(2, 'Start and finish', loop ? 'Loop' : 'Start to finish')}
             {step === 2 && (
@@ -383,25 +420,7 @@ export function Planner({ config, maps, bundled, areas, groups, exit, showRoutes
                   ))}
                   <span className="small">{magicMode ? 'Routes are made to suit it.' : 'Routes rated this way are listed first.'}</span>
                 </fieldset>
-                <label className="caution">
-                  Care on steep and rough trails: <strong>{CAUTIONS[caution].label}</strong>
-                  <input type="range" min={0} max={4} step={1} value={caution} aria-label="Care on steep and rough trails"
-                    aria-valuetext={CAUTIONS[caution].label} list="caution-steps"
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      if (!isCaution(v)) return;
-                      setCaution(v);
-                      try {
-                        localStorage.setItem(CAUTION_KEY, String(v));
-                      } catch {}
-                    }} />
-                  <datalist id="caution-steps">{([0, 1, 2, 3, 4] as const).map((c) => <option key={c} value={c} label={CAUTIONS[c].label} />)}</datalist>
-                  <span className="row small caution-ends"><span>Off</span><span>Strict</span></span>
-                  <span className="small">
-                    {CAUTIONS[caution].note}
-                    {caution > 0 && ` Roads, cycleways and paved paths can always be ridden either way.${rides ? ' Only bike rides count as having ridden a trail one way.' : ''}`}
-                  </span>
-                </label>
+                <CautionControl caution={caution} setCaution={setCaution} rides={rides} />
                 {!magicMode && (
                   <>
                 <label>
@@ -535,6 +554,7 @@ export function Planner({ config, maps, bundled, areas, groups, exit, showRoutes
             )}
           </section>
 
+          </>}
           <section className="step avoid-step">
             <div className="step-head"><strong>Areas to avoid</strong>{avoid.length > 0 && <span className="small summary">{avoid.length} in use</span>}</div>
             <AvoidList avoid={config.avoid} drawing={drawingAvoid} startDrawing={drawAvoid} report={report} heading={false} go={(b) => setFit([...b])} />
@@ -585,10 +605,22 @@ export function Planner({ config, maps, bundled, areas, groups, exit, showRoutes
             </div>
           )}
           <div className="map-wrap">
-            <PlanMap style={style} bounds={fit} clicking={clicking} onClick={clicked} onPickRoute={setSelected} hover={hover}
-              drawing={drawingAvoid} onDrawn={(sh) => void drawnAvoid(sh)} onDrawShape={setSketch} />
+            <PlanMap style={style} bounds={fit} clicking={drawMode && step > 1 && !drawingAvoid ? 'point' : clicking} onClick={clicked} onPickRoute={setSelected} hover={hover}
+              drawing={drawingAvoid} onDrawn={(sh) => void drawnAvoid(sh)} onDrawShape={setSketch} onMovePoint={(i, at) => void m.move(i, at)} />
           </div>
-          {sel && profile && (
+          {drawMode && m.route && profile && (
+            <section className="profile-panel" aria-label="Elevation profile">
+              <header className="row top">
+                <strong>{m.route.name}</strong>
+                <span className="small">↑ {height(m.route.stats.gain)} · ↓ {height(m.route.stats.loss)}</span>
+                <button className="close" aria-label="Close the profile" onClick={() => { setProfile(false); setHover(null); }}>×</button>
+              </header>
+              <RichProfile line={m.route.line} segments={m.route.segments} focus={focus}
+                marks={m.route.legs.map((l, i) => ({ at: l.end, label: String(i + 2) }))}
+                onHover={(d) => setHover(d === null ? null : pointAt(m.route!.line, d))} />
+            </section>
+          )}
+          {!drawMode && sel && profile && (
             <section className="profile-panel" aria-label="Elevation profile">
               <header className="row top">
                 <strong>{sel.name}</strong>

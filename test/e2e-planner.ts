@@ -85,6 +85,13 @@ w.on('console', (m) => { if (m.type() === 'error') logs.push(m.text()); });
 w.on('pageerror', (e) => logs.push('PAGE ' + e.message));
 const shot = (n: string) => w.screenshot({ path: join(shots, `p${n}.png`) });
 const cfg = (f: string) => join(data, 'config', f);
+const waitForA = async (ok: () => Promise<boolean>, what: string) => {
+  for (let i = 0; i < 150; i++) {
+    if (await ok()) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`Timed out waiting for: ${what}`);
+};
 const waitFor = async (ok: () => boolean, what: string) => {
   for (let i = 0; i < 100; i++) {
     if (ok()) return;
@@ -341,7 +348,12 @@ try {
 
   // An area to avoid, drawn on the planner's map: the east of the grid. Routes keep out of it.
   if (await w.getByLabel('Close the profile').count()) await w.getByLabel('Close the profile').click();
+  // The map grows into the profile's place: wait for it, so points are worked out on the map as it will be.
+  await w.locator('.profile-panel').waitFor({ state: 'detached' });
+  await w.waitForTimeout(500);
   await w.getByRole('button', { name: 'Avoid a rectangle' }).click();
+  // The notice above the map makes it shorter: zoom out so both corners are on it.
+  await w.evaluate(() => { const m = (window as any).__planMap; m.setZoom(m.getZoom() - 0.5); });
   const corner = async (p: [number, number]) => {
     const xy = await w.evaluate(([x, y]) => (window as any).__planMap.project([x, y]), p);
     await w.mouse.click(pb.x + xy.x, pb.y + xy.y);
@@ -397,6 +409,84 @@ try {
   // Back and forth between the modes.
   await w.getByRole('button', { name: 'Plan a route' }).click();
   await w.locator('.mode-bar').waitFor();
+
+  // A route drawn point by point: each point adds a leg with its stats, and the profile shows the route.
+  await w.getByRole('radio', { name: 'Draw my own' }).click();
+  if (await w.getByRole('button', { name: 'Use these areas' }).count()) await w.getByRole('button', { name: 'Use these areas' }).click();
+  const dp = w.getByRole('region', { name: 'Draw your route' });
+  await dp.waitFor({ timeout: 30000 });
+  await w.waitForTimeout(500);
+  const dmb = (await w.locator('.map').boundingBox())!;
+  const dput = async (p: [number, number]) => {
+    const xy = await w.evaluate(([x, y]) => (window as any).__planMap.project([x, y]), p);
+    await w.mouse.click(dmb.x + xy.x, dmb.y + xy.y);
+  };
+  await dput(Q(-600, -600));
+  await dp.locator('.manual-points li').first().waitFor();
+  assert.equal(await dp.locator('.manual-totals').count(), 0, 'one point is no route yet');
+  await dput(Q(-600, 600));
+  await dp.locator('.manual-totals').waitFor({ timeout: 30000 });
+  await dput(Q(600, 600));
+  await waitForA(async () => (await dp.locator('.manual-points .leg').count()) === 2, 'two dlegs');
+  const dlegs = await dp.locator('.manual-points .leg').allInnerTexts();
+  console.log('dlegs:', dlegs.map((t) => t.replace(/\s+/g, ' ')).join(' | '));
+  assert.ok(dlegs.every((t) => /\+1\.2 km · ↑ \d+ m ↓ \d+ m · up to \d+%, down \d+% · \d+% new/.test(t.replace(/\s+/g, ' '))), 'each leg has its stats');
+  const dtotals = (await dp.locator('.manual-totals').innerText()).replace(/\s+/g, ' ');
+  console.log(dtotals);
+  assert.match(dtotals, /My route, 2\.4 km/);
+  assert.match(dtotals, /New to you [\d.]+ km \(?[\d.]* ?m?i?\)?, \d+%/);
+  assert.match(dtotals, /Rideability \d+\/100/);
+  // The map: three numbered points and the route, coloured by steepness unless changed.
+  assert.equal(await w.evaluate(() => (window as any).__planMap.getStyle().sources['drawn-points'].data.features.length), 3);
+  await w.getByLabel('Colour the route by').selectOption('known');
+  await w.waitForFunction(() => new Set((window as any).__planMap.getStyle().sources.drawn.data.features.map((f: any) => f.properties.color)).size >= 1);
+  // The profile: points marked, zoom in and out, details where the mouse is.
+  const dprof = w.locator('.profile.rich');
+  await dprof.waitFor();
+  assert.equal(await dprof.locator('.mark').count(), 2, 'points 2 and 3 on the profile');
+  await dprof.getByRole('button', { name: 'Zoom in' }).click();
+  assert.match(await dprof.locator('.profile-tools').innerText(), /0\.\d–1\.\d km of 2\.4/, 'zoomed in on the middle');
+  await dp.getByRole('button', { name: 'Show this leg on the profile' }).nth(1).click();
+  await waitForA(async () => /1\.\d–2\.4 km of 2\.4/.test(await dprof.locator('.profile-tools').innerText()), 'the second leg shown');
+  const dsb = (await dprof.locator('svg').boundingBox())!;
+  await w.mouse.move(dsb.x + dsb.width / 2, dsb.y + 60);
+  const dcap = await dprof.locator('figcaption').innerText();
+  console.log('profile:', dcap.replace(/\s+/g, ' '));
+  assert.match(dcap, /km \([\d.]+ mi\) · [\d,]+ m \([\d,]+ ft\) · [+-][\d.]+% · leg 2, point 2 to 3\s+Row \d+ · Trail/);
+  await dprof.getByRole('button', { name: 'Whole route' }).click();
+  await shot('5-drawn');
+  // Moving a point by dragging it on the map: the route changes.
+  const dp3 = await w.evaluate(([x, y]) => (window as any).__planMap.project([x, y]), Q(600, 600));
+  await w.mouse.move(dmb.x + dp3.x, dmb.y + dp3.y);
+  await w.mouse.down();
+  const dp3b = await w.evaluate(([x, y]) => (window as any).__planMap.project([x, y]), Q(600, -600));
+  await w.mouse.move(dmb.x + (dp3.x + dp3b.x) / 2, dmb.y + (dp3.y + dp3b.y) / 2, { steps: 5 });
+  await w.mouse.move(dmb.x + dp3b.x, dmb.y + dp3b.y, { steps: 5 });
+  await w.mouse.up();
+  await waitForA(async () => /My route, 3\.6 km/.test(await dp.locator('.manual-totals').innerText()), 'point 3 moved, the route goes there');
+  assert.equal(await dp.locator('.manual-points li').count(), 3, 'moved, not added');
+  // Undo, back to the start as a loop, remove a point.
+  await dp.getByRole('button', { name: 'Undo' }).click();
+  await waitForA(async () => /My route, 2\.4 km/.test(await dp.locator('.manual-totals').innerText()), 'undone');
+  await dp.getByRole('button', { name: 'Back to start' }).click();
+  await waitForA(async () => /My loop, 4\.8 km/.test(await dp.locator('.manual-totals').innerText()), 'a loop back to the start');
+  await dp.getByRole('button', { name: 'Remove point 3' }).click();
+  await waitForA(async () => (await dp.locator('.manual-points li').count()) === 3, 'point removed');
+  // A point that can't be reached says so and isn't added.
+  await dp.getByText('Paths to use').waitFor();
+  await dp.getByRole('checkbox', { name: /Trails/ }).uncheck();
+  await dp.getByRole('checkbox', { name: /Tracks/ }).uncheck();
+  await dp.getByRole('checkbox', { name: /Cycleways/ }).uncheck();
+  await dp.getByRole('alert').waitFor();
+  console.log('only roads:', await dp.getByRole('alert').innerText());
+  for (const k of [/Trails/, /Tracks/, /Cycleways/]) await dp.getByRole('checkbox', { name: k }).check();
+  await waitForA(async () => (await dp.getByRole('alert').count()) === 0, 'routed again with trails');
+  // Saved like a planned route.
+  await dp.getByRole('button', { name: 'Save…' }).click();
+  await dp.getByLabel('Route name').fill('Drawn by hand');
+  await dp.getByRole('button', { name: 'Save', exact: true }).click();
+  await waitFor(() => saved().some((r) => r.name === 'Drawn by hand'), 'drawn route saved');
+  await w.getByRole('radio', { name: 'Suggest routes' }).click();
   await w.getByRole('button', { name: '← Back to the map' }).click();
   await w.locator('.side nav').waitFor();
   // The area to avoid is listed on the main map too, and turned back on there it is drawn.

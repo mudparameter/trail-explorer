@@ -13,6 +13,7 @@ import { decodeTerrarium, Elevation, TERRAIN_ZOOM } from './terrain.ts';
 import { unpackTrack } from './track.ts';
 import { CAUTION_DEFAULT, isCaution, type Caution } from './caution.ts';
 import { isShape } from './areas.ts';
+import { isPrefer, planManual, type ManualRequest, type ManualRoute } from './manual.ts';
 
 export interface NetworkJob {
   key: string;
@@ -247,6 +248,12 @@ export function magic({ key, request, seen = [] }: { key: string; request: Magic
   return pickDiverse(net, all.map((x) => ({ ...x, s: score(x) })).sort((a, b) => a.s - b.s || (a.r.id < b.r.id ? -1 : 1)));
 }
 
+/** A route through points placed by hand. Its id is from its points and choices, so the same drawing is the same route. */
+export function manual({ key, request }: { key: string; request: ManualRequest }): ManualRoute {
+  const { net, at } = ready(key);
+  return planManual(net, request, at, hash48(JSON.stringify(request)));
+}
+
 // --- requests from the window --------------------------------------------------------
 
 /** Asking again: which variant, the routes already shown, and the difficulty wished for. */
@@ -298,6 +305,20 @@ export function planRoutesJob(key: unknown, x: unknown, o: unknown): { key: stri
     descent: descentOf(r.descent), caution: cautionOf(r.caution), avoid: avoidOf(r.avoid),
   };
   return { key, request, seen: more.seen, difficulty: more.difficulty };
+}
+
+/** A route drawn point by point, from the window, checked, as the planManual job takes it. */
+export function planManualJob(key: unknown, x: unknown): { key: string; request: ManualRequest } {
+  const r = x as any;
+  if (typeof key !== 'string' || !r) throw new Error('Choose the areas first.');
+  if (!Array.isArray(r.points) || r.points.length < 2 || r.points.length > 300 || !r.points.every(point)) throw new Error('Place at least two points on the map, and at most 300.');
+  if (!isPrefer(r.prefer)) throw new Error('Choose how the route goes between points.');
+  const kinds = Array.isArray(r.kinds) ? r.kinds.filter((k: unknown) => KINDS.some((y) => y.kind === k)) : [];
+  if (!kinds.length) throw new Error('Choose at least one kind of path.');
+  return {
+    key,
+    request: { points: r.points.map((p: number[]) => [p[0], p[1]]), prefer: r.prefer, kinds, allowRestricted: r.allowRestricted === true, caution: cautionOf(r.caution), avoid: avoidOf(r.avoid) },
+  };
 }
 
 /** A request for magic routes from the window, checked, as the planMagic job takes it. */

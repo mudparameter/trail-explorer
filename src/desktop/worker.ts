@@ -2,7 +2,7 @@
 import { HeatmapBuilder, toGeoJson } from '../core/heatmap.ts';
 import { readFile, readRide } from '../core/ride.ts';
 import { readFileSync } from 'node:fs';
-import { magic, network, routes, setTileReader } from '../core/planjobs.ts';
+import { magic, manual, network, routes, setTileReader } from '../core/planjobs.ts';
 import { terrainFile } from './terrain.ts';
 import { unpackTrack } from '../core/track.ts';
 import { clipTrack, type Zone } from '../core/zones.ts';
@@ -25,6 +25,7 @@ process.parentPort.on('message', async ({ data }) => {
     else if (job === 'planNetwork') result = network(payload);
     else if (job === 'planRoutes') result = routes(payload);
     else if (job === 'planMagic') result = magic(payload);
+    else if (job === 'planManual') result = manual(payload);
     else if (job === 'heatmap') {
       const { tracks, zones, options } = payload as { tracks: Float64Array[]; zones: Zone[]; options: ConstructorParameters<typeof HeatmapBuilder>[0] };
       const b = new HeatmapBuilder(options);

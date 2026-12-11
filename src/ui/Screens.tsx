@@ -170,6 +170,14 @@ export function Help() {
         out of places such as housing estates; their paths are used only when there is no other way.
       </p>
       <p>
+        Draw my own, at the top of the planner, makes a route point by point instead. Click the map to add points; each leg follows
+        the paths from the point before, the way you choose: balanced, shortest, trails you know, new trail, or trails over roads, with
+        the same care on rough trails and areas to avoid. Every point adds its leg&apos;s stats to the list, and the totals show new and
+        unknown trail and the rideability. Drag a point on the map to move it. The elevation profile zooms with the wheel or + and −,
+        moves along when dragged, and shows the kind of path and whether you have ridden it under the hill; hover for everything about
+        a place. The route can be coloured on the map by steepness, ridden or new, kind of path, or caution. Save keeps it with the others.
+      </p>
+      <p>
         Routes are worked out on your computer from the downloaded OpenStreetMap paths, the same way every time. They stay inside the
         chosen areas. Elevation is from free terrain data with 10 to 30 m detail, so short steep pitches are smoothed and climbing can be
         off by 10 to 20%. Paths marked private or no bikes are left out unless you allow them.
