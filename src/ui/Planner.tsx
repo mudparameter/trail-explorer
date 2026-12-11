@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import type { AreaView, Bounds, GroupView, MapInfo, PlanNetwork, PlanProgress } from '../core/api.ts';
 import { bandLabels, type Config } from '../core/config.ts';
 import { DESCENT_DEFAULTS, type DescentWish } from '../core/descent.ts';
-import { insideAny } from '../core/shapes.ts';
+import { insideAny, MIN_AREA, MIN_SIDE, shapeProblem, type Shape } from '../core/shapes.ts';
+import { CAUTION_DEFAULT, CAUTIONS, isCaution, type Caution } from '../core/caution.ts';
+import { AvoidList } from './Avoid.tsx';
 import type { Level, NewTrail, PlanRequest } from '../core/planner.ts';
 import { height, km, type PlannedRoute } from '../core/route.ts';
 import { distance, KINDS, type RoadKind } from '../core/roads.ts';
@@ -25,6 +27,16 @@ const pct = (x: number) => `${Math.round(x * 100)}%`;
 const LEVELS: Level[] = ['Easy', 'Moderate', 'Hard', 'Very hard'];
 /** How paths you have ridden look on the planner's map. Remembered on this computer. */
 const RIDDEN_KEY = 'planner.ridden';
+/** How careful to be about steep and rough trails. Remembered on this computer. */
+const CAUTION_KEY = 'planner.caution';
+function savedCaution(): Caution {
+  try {
+    const v = Number(localStorage.getItem(CAUTION_KEY) ?? NaN);
+    return isCaution(v) ? v : CAUTION_DEFAULT;
+  } catch {
+    return CAUTION_DEFAULT;
+  }
+}
 function savedLook(): RiddenLook {
   try {
     const v = localStorage.getItem(RIDDEN_KEY);
@@ -78,6 +90,10 @@ export function Planner({ config, maps, bundled, areas, groups, exit, showRoutes
   const [descentLen, setDescentLen] = useState('10');
   const [descentClimb, setDescentClimb] = useState(String(DESCENT_DEFAULTS.maxClimb));
   const [descentGrade, setDescentGrade] = useState(String(DESCENT_DEFAULTS.minGrade));
+  const [caution, setCaution] = useState<Caution>(savedCaution);
+  /** The kind of area to avoid being drawn, if one is, and the shape so far. */
+  const [drawingAvoid, setDrawingAvoid] = useState<Shape['kind'] | null>(null);
+  const [sketch, setSketch] = useState<Shape | null>(null);
   const [routes, setRoutes] = useState<PlannedRoute[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [profile, setProfile] = useState(false);
@@ -94,18 +110,48 @@ export function Planner({ config, maps, bundled, areas, groups, exit, showRoutes
 
   useEffect(() => trail.onPlanProgress(setProgress), []);
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setClicking(null);
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setClicking(null);
+      setDrawingAvoid(null);
+    };
     window.addEventListener('keydown', esc);
     return () => window.removeEventListener('keydown', esc);
   }, []);
 
   const usable = areas.filter((a) => a.state === 'ready');
   const shapes = useMemo(() => areas.filter((a) => chosen.has(a.id)).map((a) => a.shape), [areas, chosen]);
+  const avoid = useMemo(() => config.avoid.filter((a) => a.on).map((a) => a.shape), [config.avoid]);
   const sel = routes.find((r) => r.id === selected) ?? null;
   const style = useMemo(
-    () => planStyle({ config, maps, bundled, baseMap, ridden, shapes, network: net?.geojson ?? null, routes, selected, start, finish: loop ? null : finish }),
-    [config, maps, bundled, baseMap, ridden, shapes, net, routes, selected, start, finish, loop],
+    () => planStyle({ config, maps, bundled, baseMap, ridden, shapes, network: net?.geojson ?? null, routes, selected, start, finish: loop ? null : finish, avoid, drawing: drawingAvoid !== null }),
+    [config, maps, bundled, baseMap, ridden, shapes, net, routes, selected, start, finish, loop, avoid, drawingAvoid],
   );
+  const report = async (r: Promise<{ ok: boolean; error?: string }>) => {
+    const x = await r;
+    if (!x.ok) setError(x.error ?? 'Something went wrong.');
+    return x.ok;
+  };
+  const drawAvoid = (kind: Shape['kind']) => {
+    setClicking(null);
+    setSketch(null);
+    setDrawingAvoid(kind);
+    if (narrow) setSheet(false);
+  };
+  const drawnAvoid = async (shape: Shape) => {
+    if (shapeProblem(shape)) {
+      setSketch(null);
+      setError(shape.kind === 'circle'
+        ? `Make the circle at least ${MIN_AREA} m from its centre to its edge. Click the centre again.`
+        : `Make each side of the rectangle at least ${MIN_SIDE} m. Click the first corner again.`);
+      return;
+    }
+    setError(null);
+    setDrawingAvoid(null);
+    setSketch(null);
+    if (narrow) setSheet(true);
+    await report(trail.addAvoid({ shape }));
+  };
 
   const prepare = async () => {
     setBusy('prepare');
@@ -176,7 +222,7 @@ export function Planner({ config, maps, bundled, areas, groups, exit, showRoutes
     if (tolerance.trim() === '' || !(tol >= 0 && tol <= 100_000)) return 'Choose how far off the distance may be, from 0 to 100 km (62 mi).';
     const ds = descent();
     if (typeof ds === 'string') return ds;
-    return { ...p, tolerance: Math.round(tol), climb: c === null ? null : Math.round(c), newTrail, kinds, allowRestricted, maxDown: md, maxUp: mu, favorites, descent: ds };
+    return { ...p, tolerance: Math.round(tol), climb: c === null ? null : Math.round(c), newTrail, kinds, allowRestricted, maxDown: md, maxUp: mu, favorites, descent: ds, caution, avoid };
   };
   /** Plans routes, or magic ones. `again` asks for a new set, leaving out the ones shown so far. */
   const plan = async (magic: boolean, again = false) => {
@@ -193,7 +239,7 @@ export function Planner({ config, maps, bundled, areas, groups, exit, showRoutes
     setBusy(magic ? 'magic' : again ? 'again' : 'plan');
     setError(null);
     const r = magic
-      ? await trail.planMagic(net.key, { start: req.start, finish: req.finish, distance: req.distance, tolerance: Math.round(tol), difficulty: difficulty!, favorites, descent: ds }, more)
+      ? await trail.planMagic(net.key, { start: req.start, finish: req.finish, distance: req.distance, tolerance: Math.round(tol), difficulty: difficulty!, favorites, descent: ds, caution, avoid }, more)
       : await trail.planRoutes(net.key, req as PlanRequest, { ...more, difficulty });
     setBusy(null);
     if (!r.ok) return setError(r.error);
@@ -304,7 +350,7 @@ export function Planner({ config, maps, bundled, areas, groups, exit, showRoutes
           </section>
 
           <section className="step">
-            {head(3, 'Your ride', magicMode ? `✨ ${dist} ± ${tolerance} ${distUnit}, ${(difficulty ?? 'any').toLowerCase()}${favorites ? ', with favourites' : ''}${descentOn ? `, ${descentLen} ${distUnit} descent` : ''}` : `${dist} ± ${tolerance} ${distUnit}${climb ? `, ${climb} ${climbUnit} up` : ''}${difficulty ? `, ${difficulty.toLowerCase()}` : ''}${maxUp ? `, up ≤ ${maxUp}%` : ''}${maxDown ? `, down ≤ ${maxDown}%` : ''}${favorites ? ', with favourites' : ''}${descentOn ? `, ${descentLen} ${distUnit} descent` : ''}, ${NEW_TRAIL.find((x) => x.id === newTrail)!.label.toLowerCase()} new`)}
+            {head(3, 'Your ride', magicMode ? `✨ ${dist} ± ${tolerance} ${distUnit}, ${(difficulty ?? 'any').toLowerCase()}${favorites ? ', with favourites' : ''}${descentOn ? `, ${descentLen} ${distUnit} descent` : ''}, ${CAUTIONS[caution].label.toLowerCase()} on rough trails` : `${dist} ± ${tolerance} ${distUnit}${climb ? `, ${climb} ${climbUnit} up` : ''}${difficulty ? `, ${difficulty.toLowerCase()}` : ''}${maxUp ? `, up ≤ ${maxUp}%` : ''}${maxDown ? `, down ≤ ${maxDown}%` : ''}${favorites ? ', with favourites' : ''}${descentOn ? `, ${descentLen} ${distUnit} descent` : ''}, ${NEW_TRAIL.find((x) => x.id === newTrail)!.label.toLowerCase()} new, ${CAUTIONS[caution].label.toLowerCase()} on rough trails`)}
             {step === 3 && (
               <form className="form ride" onSubmit={(e) => { e.preventDefault(); void plan(magicMode); }}>
                 <div className="choice mode" role="radiogroup" aria-label="Planning">
@@ -313,7 +359,7 @@ export function Planner({ config, maps, bundled, areas, groups, exit, showRoutes
                 </div>
                 {magicMode && (
                   <p className="small magic-note">
-                    Only the distance, difficulty, favourite trails and a long descent count. Climbing, steepness and path difficulty
+                    Only the distance, difficulty, favourite trails, a long descent, care on rough trails and areas to avoid count. Climbing, steepness and path difficulty
                     are chosen to suit the difficulty you pick, so a long descent is no steeper than it allows, and paths marked
                     private or no bikes are left out.
                   </p>
@@ -337,6 +383,25 @@ export function Planner({ config, maps, bundled, areas, groups, exit, showRoutes
                   ))}
                   <span className="small">{magicMode ? 'Routes are made to suit it.' : 'Routes rated this way are listed first.'}</span>
                 </fieldset>
+                <label className="caution">
+                  Care on steep and rough trails: <strong>{CAUTIONS[caution].label}</strong>
+                  <input type="range" min={0} max={4} step={1} value={caution} aria-label="Care on steep and rough trails"
+                    aria-valuetext={CAUTIONS[caution].label} list="caution-steps"
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (!isCaution(v)) return;
+                      setCaution(v);
+                      try {
+                        localStorage.setItem(CAUTION_KEY, String(v));
+                      } catch {}
+                    }} />
+                  <datalist id="caution-steps">{([0, 1, 2, 3, 4] as const).map((c) => <option key={c} value={c} label={CAUTIONS[c].label} />)}</datalist>
+                  <span className="row small caution-ends"><span>Off</span><span>Strict</span></span>
+                  <span className="small">
+                    {CAUTIONS[caution].note}
+                    {caution > 0 && ` Roads, cycleways and paved paths can always be ridden either way.${rides ? ' Only bike rides count as having ridden a trail one way.' : ''}`}
+                  </span>
+                </label>
                 {!magicMode && (
                   <>
                 <label>
@@ -470,6 +535,12 @@ export function Planner({ config, maps, bundled, areas, groups, exit, showRoutes
             )}
           </section>
 
+          <section className="step avoid-step">
+            <div className="step-head"><strong>Areas to avoid</strong>{avoid.length > 0 && <span className="small summary">{avoid.length} in use</span>}</div>
+            <AvoidList avoid={config.avoid} drawing={drawingAvoid} startDrawing={drawAvoid} report={report} heading={false} go={(b) => setFit([...b])} />
+            {routes.length > 0 && <p className="small">Changes count from the next routes you ask for.</p>}
+          </section>
+
           {error && <p className="error" role="alert">{error}</p>}
           <div className="plan-key small">
             <h2>Map key</h2>
@@ -505,8 +576,17 @@ export function Planner({ config, maps, bundled, areas, groups, exit, showRoutes
         </aside>
         <div className="main">
           {clicking && <div className="notice" role="status">{tap} the map to place the {clicking}. <button onClick={() => setClicking(null)}>Cancel</button></div>}
+          {drawingAvoid && (
+            <div className="notice" role="status">
+              {drawingAvoid === 'circle'
+                ? (sketch ? (tap === 'Tap' ? 'Now tap the edge of the area to finish.' : `${sizeLabel(sketch)}. Click again to finish.`) : `${tap} the centre of the area to avoid.`)
+                : (sketch ? (tap === 'Tap' ? 'Now tap the opposite corner to finish.' : `${sizeLabel(sketch)}. Click the opposite corner to finish.`) : `${tap} one corner of the area to avoid.`)}
+              {' '}<button onClick={() => { setDrawingAvoid(null); setSketch(null); if (narrow) setSheet(true); }}>Cancel</button>
+            </div>
+          )}
           <div className="map-wrap">
-            <PlanMap style={style} bounds={fit} clicking={clicking} onClick={clicked} onPickRoute={setSelected} hover={hover} />
+            <PlanMap style={style} bounds={fit} clicking={clicking} onClick={clicked} onPickRoute={setSelected} hover={hover}
+              drawing={drawingAvoid} onDrawn={(sh) => void drawnAvoid(sh)} onDrawShape={setSketch} />
           </div>
           {sel && profile && (
             <section className="profile-panel" aria-label="Elevation profile">
@@ -556,9 +636,13 @@ function RouteCard({ route: r, color, on, select, showProfile }: { route: Planne
       </dl>
       <p className="small">{mix}</p>
       <p className="small">Why {r.rating.difficulty.toLowerCase()}: {r.rating.reasons.join(', ')}.</p>
+      {r.rideability && <RideabilityNote r={r.rideability} />}
       {s.steepUp.length > 0 && <p className="small warn">Very steep climbing: {s.steepUp.length} part{s.steepUp.length === 1 ? '' : 's'}, up to {Math.round(s.maxUp)}%</p>}
       {s.steepDown.length > 0 && <p className="small warn">Very steep descending: {s.steepDown.length} part{s.steepDown.length === 1 ? '' : 's'}, down to {Math.round(s.maxDown)}%</p>}
       {r.restricted && <p className="small warn">Uses paths marked private or no bikes.</p>}
+      {r.against !== undefined && <p className="small warn">Rides {km(r.against)} of rough trail against the way you usually ride it.</p>}
+      {r.unproven !== undefined && <p className="small warn">Climbs {km(r.unproven)} of steep, rough trail you haven&apos;t ridden up. Expect to walk some of it.</p>}
+      {r.avoided !== undefined && <p className="small warn">Goes {km(r.avoided)} through areas to avoid, as there was no other way.</p>}
       {r.repeated > 200 && <p className="small">Rides {km(r.repeated)} of it twice.</p>}
       <div className="row">
         <button className="link" onClick={showProfile}>Elevation profile</button>
@@ -577,5 +661,25 @@ function RouteCard({ route: r, color, on, select, showProfile }: { route: Planne
       )}
       {err && <p className="small error">{err}</p>}
     </li>
+  );
+}
+
+/** A route's rideability score, with its reasons folded away until asked for. */
+function RideabilityNote({ r }: { r: NonNullable<PlannedRoute['rideability']> }) {
+  const tone = r.score >= 85 ? 'good' : r.score >= 70 ? 'ok' : r.score >= 50 ? 'fair' : 'poor';
+  return (
+    <details className={`rideability ${tone}`}>
+      <summary>
+        Rideability <strong>{r.score}/100</strong> · {r.label}
+      </summary>
+      <ul>
+        {r.reasons.map((x) => (
+          <li key={x.text} className={x.points ? 'minus' : 'plus'}>
+            <span className="pts">{x.points ? `−${x.points}` : '✓'}</span> {x.text}
+          </li>
+        ))}
+      </ul>
+      <p className="small">An estimate from 100 down, from which way you have ridden each trail, steepness (elevation is only good to 10–30 m) and OpenStreetMap&apos;s tags.</p>
+    </details>
   );
 }

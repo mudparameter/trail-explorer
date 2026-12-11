@@ -7,6 +7,7 @@ import { MAX_RADIUS, MIN_RADIUS, type Zone } from '../core/zones.ts';
 import type { Placing, Screen } from './App.tsx';
 import { trail } from './api.ts';
 import { AreaList, type EditArea, type EditGroup, type EditMembers } from './Roads.tsx';
+import { AvoidList } from './Avoid.tsx';
 
 export interface Props {
   status: Status;
@@ -30,6 +31,9 @@ export interface Props {
   /** The group a shape being drawn goes in. */
   drawGroup: string | null;
   startDrawing(shape: Shape['kind'], group?: string | null): void;
+  /** The kind of shape being drawn as an area to avoid, if one is. */
+  drawingAvoid: Shape['kind'] | null;
+  startAvoid(shape: Shape['kind']): void;
   /** Opens the route planner. */
   openPlanner(): void;
   areas: AreaView[];
@@ -106,6 +110,7 @@ export function Parts({ p, show }: { p: Props; show: Part[] }) {
               drawing={p.drawing} drawShape={p.drawShape} drawGroup={p.drawGroup} startDrawing={p.startDrawing} report={report} list={p.listArea}
               go={(b) => { p.setScreen('map'); p.go(b); }}
             />
+            <AvoidList avoid={p.config.avoid} drawing={p.drawingAvoid} startDrawing={p.startAvoid} report={report} go={(b) => { p.setScreen('map'); p.go(b); }} />
             <div className="planner-cta">
               <button className="primary" disabled={!ready} onClick={p.openPlanner}>Route planner →</button>
               <p className="small">{ready ? 'Plan routes in these areas that take in trails you haven\'t ridden.' : 'Draw an area first, then plan routes in it.'}</p>

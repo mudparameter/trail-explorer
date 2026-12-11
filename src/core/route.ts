@@ -63,6 +63,14 @@ export interface PlannedRoute {
   restricted: boolean;
   /** The long descent asked for: metres from the start where it begins and ends, its length and drop. */
   descent?: { from: number; to: number; length: number; drop: number };
+  /** Metres on rough paths ridden against the way you usually ride them. Left out when none. */
+  against?: number;
+  /** Metres on rough paths climbing steeper than the caution allows, that you haven't ridden up. Left out when none. */
+  unproven?: number;
+  /** Metres inside areas to avoid. Left out when none. */
+  avoided?: number;
+  /** How likely it is all rideable, with why. Left out on routes planned before it existed. */
+  rideability?: Rideability;
 }
 
 /**
@@ -213,6 +221,52 @@ export function rate(s: RouteStats, kinds: Partial<Record<RoadKind, number>>, le
   return { difficulty: (['Easy', 'Moderate', 'Hard', 'Very hard'] as const)[lv - 1]!, level: lv, reasons: reasons.length ? reasons : ['mostly gentle'] };
 }
 
+export interface Rideability {
+  /** 0 to 100: 100 is rideable all the way, as far as can be told. */
+  score: number;
+  label: 'Very rideable' | 'Rideable' | 'Some walking likely' | 'Hike-a-bike likely';
+  /** Why, worst first. `points` is what each took off the score; 0 for things in its favour. */
+  reasons: { text: string; points: number }[];
+}
+
+/**
+ * How rideable a route is likely to be, from 100 down: which way it rides rough
+ * trails compared with how you ride them, steep climbs (and whether you have
+ * ridden them up), technical and restricted paths, very steep descents, and how
+ * much of its rough trail you don't know yet. An estimate: elevation is only good
+ * to 10–30 m, and OpenStreetMap often doesn't say how rough a path is.
+ */
+export function rideability(p: Pick<Planned, 'distance' | 'level' | 'restricted'> & Partial<Pick<Planned, 'against' | 'unproven' | 'rough' | 'roughKnown'>>, s: RouteStats): Rideability {
+  const reasons: { text: string; points: number }[] = [];
+  const take = (points: number, text: string) => reasons.push({ text, points: Math.round(points) });
+  const len = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m / 10) * 10} m`);
+  const per100 = (m: number, k: number, cap: number) => Math.min(cap, (m / 100) * k);
+  const unproven = p.unproven ?? 0, against = p.against ?? 0;
+  if (unproven >= 1) take(Math.max(8, per100(unproven, 5, 40)), `${len(unproven)} of steep, rough climbing you haven't ridden up`);
+  if (against >= 1) take(Math.max(6, per100(against, 4, 30)), `${len(against)} of rough trail against the way you usually ride it`);
+  // Steep climbs, whatever the path: over 20% most riders walk some of it.
+  const steep = (min: number, max = Infinity) => s.steepUp.filter((x) => x.grade >= min && x.grade < max).reduce((n, x) => n + x.to - x.from, 0);
+  const wall = steep(20), hard = steep(15, 20);
+  if (wall) take(Math.max(5, per100(wall, 3, 25)), `${len(wall)} climbing at 20% or more (up to ${Math.round(s.maxUp)}%)`);
+  if (hard) take(Math.max(2, per100(hard, 1, 10)), `${len(hard)} climbing at 15–20%`);
+  if (s.maxDown >= 30) take(s.maxDown >= 40 ? 12 : 6, `descents as steep as ${Math.round(s.maxDown)}%`);
+  if (p.level !== null && p.level >= 2) take(p.level >= 4 ? 20 : p.level >= 3 ? 10 : 4, `technical parts (S${p.level} on the mtb scale)`);
+  if (p.restricted) take(5, 'paths marked private or no bikes, where you may have to walk');
+  const rough = p.rough ?? 0, known = Math.min(rough, p.roughKnown ?? 0);
+  const unknown = rough - known;
+  if (unknown >= 100) take((unknown / Math.max(p.distance, 1)) * 12, `${len(unknown)} of rough trail you haven't ridden that way: conditions unknown`);
+  // In its favour, for the reasoning.
+  const smooth = p.distance - rough;
+  if (smooth >= 100) take(0, `${Math.round((smooth / Math.max(p.distance, 1)) * 100)}% on roads, cycleways or paved paths, rideable either way`);
+  if (known >= 100) take(0, `${len(known)} of rough trail you have ridden that way before`);
+  if (!wall && !hard) take(0, `no climbs of 15% or more (steepest ${Math.round(s.maxUp)}%)`);
+  if (!unproven && !against && rough >= 100) take(0, 'nothing against the way you ride a trail, and no steep, rough climb you haven’t ridden up');
+  reasons.sort((a, b) => b.points - a.points);
+  const score = Math.max(0, Math.min(100, Math.round(100 - reasons.reduce((n, r) => n + r.points, 0))));
+  const label = score >= 85 ? 'Very rideable' : score >= 70 ? 'Rideable' : score >= 50 ? 'Some walking likely' : 'Hike-a-bike likely';
+  return { score, label, reasons };
+}
+
 /** Everything about a planned route, with elevation from `ele`. */
 export function describe(p: Planned, ele: (lon: number, lat: number) => number, loop: boolean, id: string): PlannedRoute {
   const line = elevated(p.line, ele);
@@ -232,6 +286,10 @@ export function describe(p: Planned, ele: (lon: number, lat: number) => number, 
     id, name, loop, line,
     stats, rating, fresh: Math.round(p.fresh), repeated: Math.round(p.repeated), ...(p.favorite ? { favorite: Math.round(p.favorite) } : {}), kinds: p.kinds, level: p.level, restricted: p.restricted,
     ...(descent ? { descent } : {}),
+    ...(p.against >= 1 ? { against: Math.round(p.against) } : {}),
+    ...(p.unproven >= 1 ? { unproven: Math.round(p.unproven) } : {}),
+    ...(p.avoided >= 1 ? { avoided: Math.round(p.avoided) } : {}),
+    rideability: rideability(p, stats),
   };
 }
 

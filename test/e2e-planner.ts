@@ -150,6 +150,13 @@ try {
   assert.match(card, /↑ \d+ m \([\d,]+ ft\)/);
   assert.match(card, /Easy|Moderate|Hard|Very hard/);
   assert.match(card, /New trail/);
+  // Rideability: a score, with its reasons folded away until opened.
+  assert.match(card, /Rideability \d+\/100 · (Very rideable|Rideable|Some walking likely|Hike-a-bike likely)/);
+  const why = w.locator('.route-card').first().locator('details.rideability');
+  assert.equal(await why.locator('li').first().isVisible(), false);
+  await why.locator('summary').click();
+  await why.locator('li').first().waitFor();
+  console.log('rideability:', (await why.innerText()).replace(/\s+/g, ' '));
   await w.locator('.route-card').first().getByRole('button', { name: 'Elevation profile' }).click();
   await w.getByRole('img', { name: 'Elevation profile' }).waitFor();
   const svg = (await w.getByRole('img', { name: 'Elevation profile' }).boundingBox())!;
@@ -324,6 +331,36 @@ try {
   console.log('too long:', await w.getByText(/No descent here is/).innerText());
   await w.getByLabel('Include a long descent').uncheck();
 
+  // Care on steep and rough trails: Balanced unless changed, remembered, and shown in the summary.
+  const care = w.getByLabel('Care on steep and rough trails');
+  assert.equal(await care.inputValue(), '2');
+  await care.fill('4');
+  await w.locator('label.caution strong', { hasText: 'Strict' }).waitFor();
+  assert.equal(await w.evaluate(() => localStorage.getItem('planner.caution')), '4');
+  await care.fill('2');
+
+  // An area to avoid, drawn on the planner's map: the east of the grid. Routes keep out of it.
+  if (await w.getByLabel('Close the profile').count()) await w.getByLabel('Close the profile').click();
+  await w.getByRole('button', { name: 'Avoid a rectangle' }).click();
+  const corner = async (p: [number, number]) => {
+    const xy = await w.evaluate(([x, y]) => (window as any).__planMap.project([x, y]), p);
+    await w.mouse.click(pb.x + xy.x, pb.y + xy.y);
+  };
+  await corner(Q(300, -1400));
+  await corner(Q(1400, 1400));
+  await waitFor(() => (JSON.parse(readFileSync(cfg('areas.json'), 'utf8')).avoid ?? []).length === 1, 'area to avoid saved in areas.json');
+  await w.waitForFunction(() => !!(window as any).__planMap.getLayer('avoid-fill'));
+  await w.getByRole('button', { name: 'Plan routes' }).click();
+  await w.locator('.route-card').first().waitFor({ timeout: 30000 });
+  const east = await w.evaluate(() => (window as any).__planMap.getStyle().sources.routes.data.features.map((f: any) => Math.max(...f.geometry.coordinates.map((c: number[]) => c[0]))));
+  console.log('easternmost point per route, m from the middle:', east.map((x: number) => Math.round((x - MID[0]) * K * C)).join(' '));
+  assert.ok(east.every((x: number) => x < Q(320, 0)[0]), 'no route goes into the area to avoid');
+  await shot('2h-avoid');
+  // Turned off, the planner no longer uses it or shows it.
+  await w.locator('.avoid-step').getByRole('checkbox').uncheck();
+  await waitFor(() => JSON.parse(readFileSync(cfg('areas.json'), 'utf8')).avoid[0].on === false, 'turned off');
+  await w.waitForFunction(() => !(window as any).__planMap.getLayer('avoid-fill'));
+
   // The saved routes table: sort, rename, view, download, delete.
   await w.getByRole('button', { name: 'Saved routes' }).click();
   await w.getByRole('heading', { name: 'Saved routes' }).waitFor();
@@ -362,6 +399,11 @@ try {
   await w.locator('.mode-bar').waitFor();
   await w.getByRole('button', { name: '← Back to the map' }).click();
   await w.locator('.side nav').waitFor();
+  // The area to avoid is listed on the main map too, and turned back on there it is drawn.
+  const item = w.locator('.side .avoid-list li').first();
+  await item.waitFor();
+  await item.getByRole('checkbox').check();
+  await w.waitForFunction(() => !!(window as any).__map.getLayer('avoid-fill'));
   assert.deepEqual(logs.filter((l) => !/Failed to load resource|shield/.test(l)), []);
   console.log('Planner E2E passed');
 } finally {

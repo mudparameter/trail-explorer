@@ -321,6 +321,8 @@ await areaRow(0).getByRole('button', { name: 'Delete Ridge loop' }).click();
 await w.getByRole('button', { name: 'Delete', exact: true }).click();
 await waitFor(() => areasFile().length === 1, 'area deleted');
 await w.locator('.areas > li').nth(1).waitFor({ state: 'detached' });
+// The list is redrawn once more when the saved areas come back, and the sidebar below it moves up: let it settle before clicking.
+await w.waitForTimeout(400);
 await areaRow(0).getByRole('checkbox').first().check();
 await areaRow(0).getByText(/trails/).waitFor();
 await areaRow(0).getByRole('button', { name: /Details of/ }).click();

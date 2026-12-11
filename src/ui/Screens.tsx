@@ -162,6 +162,13 @@ export function Help() {
         The descent is shown on each route, with its length and drop. Routes may come out longer than the distance to fit it in.
       </p>
       <p>
+        Care on steep and rough trails, in step 3, is a slider from Off to Strict. On trails and tracks (not roads, cycleways or paved
+        paths) it steers routes away from riding against the way you usually ride a trail, such as up one you nearly always ride down,
+        and from steep climbs you have never ridden up. Only your bike rides count. Every route has a rideability score out of 100:
+        click it to see why. Areas to avoid, drawn with Avoid a circle or Avoid a rectangle on the map or in the planner, keep routes
+        out of places such as housing estates; their paths are used only when there is no other way.
+      </p>
+      <p>
         Routes are worked out on your computer from the downloaded OpenStreetMap paths, the same way every time. They stay inside the
         chosen areas. Elevation is from free terrain data with 10 to 30 m detail, so short steep pitches are smoothed and climbing can be
         off by 10 to 20%. Paths marked private or no bikes are left out unless you allow them.

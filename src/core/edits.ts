@@ -3,7 +3,7 @@
 // app to the browser's store. Each takes what is there now and returns what to
 // write, or throws a message for people. No Node, Electron or DOM here.
 import type { LayerState } from './api.ts';
-import { checkAreaEdit, checkGroupEdit, newAreaId, type Area, type AreaEdit, type AreaGroup, type GroupEdit } from './areas.ts';
+import { checkAreaEdit, checkAvoidEdit, checkGroupEdit, newAreaId, type Area, type AreaEdit, type AreaGroup, type AvoidArea, type AvoidEdit, type GroupEdit } from './areas.ts';
 import { checkFile, fileText, MAX_WIDTH, MIN_WIDTH, parseConfig, type Config, type FILES, type LayerDef } from './config.ts';
 import type { PlannedRoute } from './route.ts';
 import { routeGpx } from './route.ts';
@@ -70,6 +70,33 @@ export function removeGroup({ areas, groups }: Areas, id: unknown, withAreas: un
   if (!groups.some((g) => g.id === id)) throw new Error('That group is no longer in areas.json.');
   const left = withAreas === true ? areas.filter((a) => a.group !== id) : areas.map((a) => (a.group === id ? { ...a, group: null } : a));
   return { areas: left, groups: groups.filter((g) => g.id !== id) };
+}
+
+type AllAreas = Areas & { avoid: AvoidArea[] };
+
+/** A new area to avoid. Returns its id too. */
+export function addAvoid(all: AllAreas, a: { shape?: unknown; name?: unknown }): AllAreas & { id: string } {
+  const edit = { shape: a?.shape, name: typeof a?.name === 'string' && a.name.trim() ? a.name.trim() : null } as AvoidEdit;
+  if (edit.shape === undefined) throw new Error('An area to avoid needs a place and a size.');
+  checkAvoidEdit(edit);
+  const id = newAreaId([...all.areas, ...all.groups, ...all.avoid], Math.random, 'x-');
+  return { ...all, avoid: [...all.avoid, { id, name: edit.name ?? null, shape: tidy(edit.shape!), on: true }], id };
+}
+
+export function editAvoid(all: AllAreas, id: unknown, e: unknown): AllAreas {
+  const edit = (e ?? {}) as AvoidEdit;
+  checkAvoidEdit(edit);
+  const clean: AvoidEdit = {};
+  if (edit.name !== undefined) clean.name = edit.name?.trim() || null;
+  if (edit.on !== undefined) clean.on = edit.on;
+  if (edit.shape !== undefined) clean.shape = tidy(edit.shape);
+  if (!all.avoid.some((a) => a.id === id)) throw new Error('That area to avoid is no longer in areas.json.');
+  return { ...all, avoid: all.avoid.map((a) => (a.id === id ? { ...a, ...clean } : a)) };
+}
+
+export function removeAvoid(all: AllAreas, id: unknown): AllAreas {
+  if (!all.avoid.some((a) => a.id === id)) throw new Error('That area to avoid is no longer in areas.json.');
+  return { ...all, avoid: all.avoid.filter((a) => a.id !== id) };
 }
 
 /** The text to write for one config file changed in Customize. Refused, with the reasons, when anything in it is wrong. */

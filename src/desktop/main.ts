@@ -11,7 +11,7 @@ import { TERRAIN_URL, TERRAIN_ZOOM, terrainTiles } from '../core/terrain.ts';
 import { planMagicJob, planRoutesJob, type NetworkJob, type NetworkResult } from '../core/planjobs.ts';
 import { fetchTerrain } from './terrain.ts';
 import { APP_ZONES, DEFAULTS, FILES, fileText, mapOrigins, newMapIndex, type Config, type LayerDef, type Problem } from '../core/config.ts';
-import { AREAS_FILE, areasText, type Area, type AreaGroup } from '../core/areas.ts';
+import { AREAS_FILE, areasText, type Area, type AreaGroup, type AvoidArea } from '../core/areas.ts';
 import { Areas } from '../core/areadata.ts';
 import { overpass } from '../core/overpass.ts';
 import * as E from '../core/edits.ts';
@@ -544,13 +544,13 @@ function start() {
   }));
   // One change to areas.json at a time, each from the file as it is now.
   let areaWrites: Promise<unknown> = Promise.resolve();
-  const editAreas = (fn: (list: Area[], groups: AreaGroup[]) => Area[] | { areas: Area[]; groups: AreaGroup[] }) => {
+  const editAreas = (fn: (list: Area[], groups: AreaGroup[], avoid: AvoidArea[]) => Area[] | { areas: Area[]; groups: AreaGroup[]; avoid?: AvoidArea[] }) => {
     const next = areaWrites.then(async () => {
       await loading;
       if (problems.some((p) => p.file === AREAS_FILE)) throw new Error(`${AREAS_FILE} has a problem, so the app will not change it. Fix it in the Customize screen's list first.`);
-      const r = fn(config.areas, config.groups);
+      const r = fn(config.areas, config.groups, config.avoid);
       const out = Array.isArray(r) ? { areas: r, groups: config.groups } : r;
-      await cfgDir.write(AREAS_FILE, areasText(out.areas, out.groups, await cfgDir.read(AREAS_FILE)));
+      await cfgDir.write(AREAS_FILE, areasText(out.areas, out.groups, await cfgDir.read(AREAS_FILE), out.avoid ?? config.avoid));
       await reload();
     });
     areaWrites = next.catch(() => {});
@@ -592,6 +592,19 @@ function start() {
     }
   }));
 
+  // Areas to avoid are only a list in areas.json: there is nothing to download for them.
+  handle('addAvoid', (a: { shape?: unknown; name?: unknown }) => result(async () => {
+    let id = '';
+    await editAreas((areas, groups, avoid) => {
+      const r = E.addAvoid({ areas, groups, avoid }, a);
+      id = r.id;
+      return r;
+    });
+    return id;
+  }));
+  handle('editAvoid', (id: unknown, e: unknown) => result(() => editAreas((areas, groups, avoid) => E.editAvoid({ areas, groups, avoid }, id, e))));
+  handle('removeAvoid', (id: unknown) => result(() => editAreas((areas, groups, avoid) => E.removeAvoid({ areas, groups, avoid }, id))));
+
   // --- route planning ----------------------------------------------------------
   const terrainDir = join(data, 'terrain');
   const terrainBase = test.terrain?.startsWith('http://127.0.0.1:') ? test.terrain : TERRAIN_URL;
@@ -623,7 +636,7 @@ function start() {
     planProgress({ stage: 'network', done: 0, total: 1 });
     const key = `${n}:${ids.join(',')}`;
     const out = await runJob<NetworkResult>('planNetwork', {
-      key, ways: [...ways.values()], shapes, tracks: store.tracks(config.heatmap.hide), bounds, terrain: terrainDir,
+      key, ways: [...ways.values()], shapes, tracks: store.tracks(config.heatmap.hide), bikes: store.trackBikes(config.heatmap.hide), bounds, terrain: terrainDir,
     } satisfies NetworkJob);
     return { key, ...out, bounds, missingElevation };
   }));

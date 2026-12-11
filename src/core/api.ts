@@ -7,7 +7,7 @@ import type { Activity } from './activities.ts';
 // app backs it with its main process (desktop/main.ts), the website with the
 // browser's own storage (web/backend.ts).
 import type { Config, FILES, Problem } from './config.ts';
-import type { Area, AreaEdit, AreaGroup, GroupEdit } from './areas.ts';
+import type { Area, AreaEdit, AreaGroup, AvoidEdit, GroupEdit } from './areas.ts';
 import type { Road, RoadKind } from './roads.ts';
 import type { Shape } from './shapes.ts';
 import type { CircleEdit } from './zones.ts';
@@ -247,6 +247,11 @@ export interface TrailApi {
   editGroup(id: string, edit: GroupEdit): Promise<Result>;
   /** Removes a group. Its areas stay, on their own, unless `withAreas`. */
   removeGroup(id: string, withAreas: boolean): Promise<Result>;
+
+  /** Saves a new area for the route planner to avoid. Returns its id. It is in the config's `avoid`. */
+  addAvoid(a: { shape: Shape; name?: string | null }): Promise<Result<string>>;
+  editAvoid(id: string, edit: AvoidEdit): Promise<Result>;
+  removeAvoid(id: string): Promise<Result>;
 
   /** Gets areas ready for route planning: their paths, which you have ridden, and elevation. */
   planPrepare(areaIds: string[]): Promise<Result<PlanNetwork>>;

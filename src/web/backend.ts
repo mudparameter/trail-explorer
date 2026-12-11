@@ -8,7 +8,7 @@ import type {
   AreasState, ConfigFile, ConfigImport, ConfigState, PlanNetwork, PlanProgress, Result, RouteDetail, Saved, Status, TrailApi, View,
 } from '../core/api.ts';
 import { Areas } from '../core/areadata.ts';
-import { AREAS_FILE, areasText, type Area, type AreaGroup } from '../core/areas.ts';
+import { AREAS_FILE, areasText, type Area, type AreaGroup, type AvoidArea } from '../core/areas.ts';
 import { configZip, readConfigZip } from '../core/configzip.ts';
 import { DEFAULTS, FILES, type Config, type LayerDef, type Problem } from '../core/config.ts';
 import * as E from '../core/edits.ts';
@@ -114,11 +114,11 @@ export async function webTrail(opts: WebOptions = {}): Promise<{ trail: TrailApi
 
   // One change to areas.json at a time, each from the file as it is now.
   let areaWrites: Promise<unknown> = Promise.resolve();
-  const editAreas = (fn: (areas: Area[], groups: AreaGroup[]) => { areas: Area[]; groups: AreaGroup[] }) => {
+  const editAreas = (fn: (areas: Area[], groups: AreaGroup[], avoid: AvoidArea[]) => { areas: Area[]; groups: AreaGroup[]; avoid?: AvoidArea[] }) => {
     const next = areaWrites.then(async () => {
       if (problems.some((p) => p.file === AREAS_FILE)) throw new Error(`${AREAS_FILE} has a problem, so the app will not change it. Fix it, or import a config that works.`);
-      const r = fn(config.areas, config.groups);
-      await files.write(AREAS_FILE, areasText(r.areas, r.groups, files.read(AREAS_FILE)));
+      const r = fn(config.areas, config.groups, config.avoid);
+      await files.write(AREAS_FILE, areasText(r.areas, r.groups, files.read(AREAS_FILE), r.avoid ?? config.avoid));
       reload();
     });
     areaWrites = next.catch(() => {});
@@ -338,6 +338,17 @@ export async function webTrail(opts: WebOptions = {}): Promise<{ trail: TrailApi
       await editAreas((list, groups) => E.removeGroup({ areas: list, groups }, id, withAreas));
       if (withAreas === true) areas.prune();
     }),
+    addAvoid: (a) => result(async () => {
+      let id = '';
+      await editAreas((list, groups, avoid) => {
+        const r = E.addAvoid({ areas: list, groups, avoid }, a);
+        id = r.id;
+        return r;
+      });
+      return id;
+    }),
+    editAvoid: (id, e) => result(() => editAreas((list, groups, avoid) => E.editAvoid({ areas: list, groups, avoid }, id, e))),
+    removeAvoid: (id) => result(() => editAreas((list, groups, avoid) => E.removeAvoid({ areas: list, groups, avoid }, id))),
 
     planPrepare: (ids) => result(async (): Promise<PlanNetwork> => {
       if (!Array.isArray(ids) || !ids.length || ids.length > 50) throw new Error('Choose at least one area.');
@@ -359,7 +370,8 @@ export async function webTrail(opts: WebOptions = {}): Promise<{ trail: TrailApi
       if (n !== preparing) throw new Error('Replaced by a newer request.');
       progress({ stage: 'network', done: 0, total: 1 });
       const key = `${n}:${ids.join(',')}`;
-      const out = await runJob<NetworkResult>('planNetwork', { key, ways: [...ways.values()], shapes, tracks: await rides.tracks(config.heatmap.hide), bounds, terrain: 'browser' } satisfies NetworkJob);
+      const { tracks, bikes } = await rides.tracksWithBikes(config.heatmap.hide);
+      const out = await runJob<NetworkResult>('planNetwork', { key, ways: [...ways.values()], shapes, tracks, bikes, bounds, terrain: 'browser' } satisfies NetworkJob);
       return { key, ...out, bounds, missingElevation };
     }),
     onPlanProgress: (fn) => on('plan', fn),

@@ -13,7 +13,7 @@
 // by its default, so one typo never stops the app.
 import { ACTIVITY_IDS, type Activity } from './activities.ts';
 import type { Bounds, View } from './api.ts';
-import { AREAS_FILE, parseAreas, type Area, type AreaGroup } from './areas.ts';
+import { AREAS_FILE, parseAreas, type Area, type AreaGroup, type AvoidArea } from './areas.ts';
 import { DEFAULT_OVERPASS } from './roads.ts';
 import { parseZones, type Zone } from './zones.ts';
 
@@ -86,6 +86,8 @@ export interface Config {
   areas: Area[];
   /** Groups of areas. */
   groups: AreaGroup[];
+  /** Areas the route planner keeps routes out of. */
+  avoid: AvoidArea[];
 }
 export interface Problem {
   file: string;
@@ -138,6 +140,7 @@ export const DEFAULTS: Config = {
   zones: [],
   areas: [],
   groups: [],
+  avoid: [],
 };
 
 /** Legend text for each band: "1", "2 to 3", "40 or more". */
@@ -186,10 +189,12 @@ export function parseConfig(files: Record<string, string>): { config: Config; pr
   }
   let areas: Area[] = [];
   let groups: AreaGroup[] = [];
+  let avoid: AvoidArea[] = [];
   if (files[AREAS_FILE] !== undefined) {
     const r = parseAreas(files[AREAS_FILE]);
     areas = r.areas;
     groups = r.groups;
+    avoid = r.avoid;
     problems.push(...r.problems.map((message) => ({ file: AREAS_FILE, message })));
   }
   return {
@@ -200,6 +205,7 @@ export function parseConfig(files: Record<string, string>): { config: Config; pr
       zones,
       areas,
       groups,
+      avoid,
     },
     problems,
   };

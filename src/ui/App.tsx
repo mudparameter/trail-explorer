@@ -100,6 +100,8 @@ export function App() {
   /** The shape so far, once the first click is made. */
   const [sketch, setDrawn] = useState<Shape | null>(null);
   const [drawGroup, setDrawGroup] = useState<string | null>(null);
+  /** The shape being drawn is an area to avoid. */
+  const [drawAvoid, setDrawAvoid] = useState(false);
   const [got, setGot] = useState<AreasState>({ areas: [], groups: [] });
   const [pendingNo, setPendingNo] = useState(0);
   const [roads, setRoads] = useState<Record<string, { version: number; roads: Road[] }>>({});
@@ -197,12 +199,13 @@ export function App() {
   };
 
   /** Starts drawing a circle or a rectangle, for a group or on its own. */
-  const startDrawing = (shape: Shape['kind'], group: string | null = null) => {
+  const startDrawing = (shape: Shape['kind'], group: string | null = null, avoid = false) => {
     setScreen('map');
     setPlacing(null);
     setDrawn(null);
     setDrawShape(shape);
-    setDrawGroup(group);
+    setDrawGroup(avoid ? null : group);
+    setDrawAvoid(avoid);
     setDrawing(true);
   };
   const drawn = async (shape: Shape) => {
@@ -215,6 +218,11 @@ export function App() {
     }
     setNotice(null);
     setDrawing(false);
+    if (drawAvoid) {
+      const r = await trail.addAvoid({ shape });
+      if (!r.ok) setNotice(r.error);
+      return;
+    }
     const group = groups.find((g) => g.id === drawGroup) ?? null;
     const r = await trail.addArea({ shape, group: group?.id ?? null });
     if (!r.ok) setNotice(r.error);
@@ -302,8 +310,8 @@ export function App() {
     return out;
   }, [areas, groups, roads]);
   const style = useMemo(
-    () => (bundled && cfg && shown ? buildStyle({ config: shown, maps: cfg.maps, bundled, heatVersion: hv, showZones: showZones && rides, drawing, areas: styleAreas, selected, rides }) : null),
-    [shown, cfg, bundled, hv, showZones, drawing, styleAreas, selected, rides],
+    () => (bundled && cfg && shown ? buildStyle({ config: shown, maps: cfg.maps, bundled, heatVersion: hv, showZones: showZones && rides, drawing: drawing && drawAvoid ? 'avoid' : drawing, areas: styleAreas, selected, rides }) : null),
+    [shown, cfg, bundled, hv, showZones, drawing, drawAvoid, styleAreas, selected, rides],
   );
   const listedGroup = groups.find((g) => g.id === listed && g.joined) ?? null;
   const listedArea: AreaView | GroupView | null = listedGroup ?? areas.find((a) => a.id === listed) ?? null;
@@ -336,7 +344,8 @@ export function App() {
   const sidebar: SidebarProps = {
     status, cfg, config: shown, adding, screen, setScreen, change, go, goToRides, addMap: () => void addMap(), notice: setNotice,
     showZones, setShowZones: toggleZones, placing, setPlacing: (p) => { setScreen('map'); setDrawing(false); setPlacing(p); },
-    drawing, drawShape, drawGroup, startDrawing, areas, groups, editArea, editGroup, editMembers,
+    drawing: drawing && !drawAvoid, drawShape, drawGroup, startDrawing, areas, groups, editArea, editGroup, editMembers,
+    drawingAvoid: drawing && drawAvoid ? drawShape : null, startAvoid: (k) => startDrawing(k, null, true),
     openPlanner: () => { setDrawing(false); setPlacing(null); setPlanning(true); },
     listArea: (id) => { setScreen('map'); setSelected(null); setListed(id); },
   };
@@ -378,8 +387,8 @@ export function App() {
         <div className="notice" role="status">
           {/* A finger can't hover, so there is no size to show until the second tap. */}
           {drawShape === 'circle'
-            ? (sketch ? (touch ? 'Now tap the edge of the area to finish.' : `${sizeLabel(sketch)}. Click again to finish.`) : `${tap} the centre of the area to search.`)
-            : (sketch ? (touch ? 'Now tap the opposite corner to finish.' : `${sizeLabel(sketch)}. Click the opposite corner to finish.`) : `${tap} one corner of the area to search.`)}
+            ? (sketch ? (touch ? 'Now tap the edge of the area to finish.' : `${sizeLabel(sketch)}. Click again to finish.`) : `${tap} the centre of the area to ${drawAvoid ? 'avoid' : 'search'}.`)
+            : (sketch ? (touch ? 'Now tap the opposite corner to finish.' : `${sizeLabel(sketch)}. Click the opposite corner to finish.`) : `${tap} one corner of the area to ${drawAvoid ? 'avoid' : 'search'}.`)}
           {drawGroup && ` It goes in ${groups.find((g) => g.id === drawGroup)?.name ?? 'the group'}.`}
           {' '}<button onClick={() => setDrawing(false)}>Cancel</button>
         </div>
